@@ -369,6 +369,10 @@ hide part of the image; the speed goes to 12 m/s. A model trained on the speed a
 only the speed, and the wheels then only start the drawn paths. On held-out
 carla3-town01-036 frame 351, at a T-junction where the route goes left, DAgger2 told "turn
 left" plays +0.17 over its first five steps (the teacher +0.13), told "turn right" -0.22.
+`./vla.sh tools/see_vla.py --project runs/carla --checkpoint smolvla-carla-v3-dagger2 --episode
+carla3-town01-036 --frames 351` draws where it looks there: attention and occlusion
+([docs/study/17-debugging-the-model.md](study/17-debugging-the-model.md)). It gives each frame
+the sentence it was recorded with (`--task` swaps it for all) and, from v2 on, the speed alone.
 
 **In CARLA**, closed loop, on routes it has never seen (`--seed 100`; collect used 0-2):
 
@@ -494,8 +498,13 @@ older ones by exp(-k × rank), 0 = equally). v3 on the same ten routes:
 | `--replan-ms 500` | 6/10 | 2.30 | 4 (0/4) | 0.57 | 3/6 · 3/4 · 4/4 |
 | `--ensemble` | 5/10 | 2.29 | 5 (1/4) | 0.46 | 4/7 · 4/4 · 3/3 |
 
-Five steps of each chunk nearly halve the failures, with nothing trained; blending does as
-well. Asked every frame, the model answers its own small wobble. Single routes flip between
+Five steps of each chunk failed 4 times against 7, with nothing trained; blending, 5 times.
+Ten routes cannot tell these apart yet. Six drives to the end against three is p = 0.37
+(Fisher's exact test, two-sided), and three of ten against x of ten first reaches p < 0.05
+at x = 9. So the table gives a direction to test on more routes, not a measured gain. The
+takeovers on the DAgger rounds' routes below are counted in the hundreds and can settle it.
+A possible reason, if the gain holds: asked every frame, the model answers its own small
+wobble. Single routes flip between
 them: route 002's guardrail bend passes only at 500 ms, route 007 only at 300 ms and
 blended. The model takes these places with no margin. Two left turns (routes 005 and 008)
 failed every way.
@@ -539,7 +548,8 @@ in 4000 steps.
 
 **smolvla-carla-v3-dagger2**, on round 1 and 2's data together (110 922 frames), on the ten
 routes with `--replan-ms 500`: seven to the end, 2.87 km, 3 failures and no collision, 0.96
-km per failure (v3 the same way: six, 2.30 km, 4, 0.57); junctions left 4/7, right 4/4,
+km per failure (v3 the same way: six, 2.30 km, 4, 0.57: on ten routes, seven against six is
+no evidence either way, p = 1.0); junctions left 4/7, right 4/4,
 straight 4/4. The two left turns that failed every way, routes 005 and 008, and route 007
 now pass; 003 and 004 fail a left turn late (244 and 298 m) that v3 passed
 (`tools/compare_drives.py` puts two runs of the same routes side by side). Its probe
@@ -553,8 +563,13 @@ against 0.078); where DAgger1 needed it 141, DAgger2 needed 118 (0.104 against 0
 of it is Town05_Opt (58 to 32, 48 to 36) and junctions taken straight on (Town01 4/14 to
 1/14, 6/27 to 2/26). Left turns still need the teacher at most (Town01 20/22, 9/13). The
 side DAgger1 overshot to in Town03_Opt evened out (11 left and 47 right of the centre, then
-27 and 26): round 2's data held the recoveries from the right. Two rounds bought about a
-quarter fewer takeovers; the left turns are what is left.
+27 and 26): round 2's data held the recoveries from the right.
+
+Two rounds bought about a quarter fewer takeovers, and against v3 that is measured: 157
+against 115 on the same routes is p = 0.013. That is a two-sided binomial test on the 272
+takeovers. It assumes they happen independently; they bunch at junctions, so the true p is
+somewhat larger. Against DAgger1, 141 against 118 is p = 0.17: the second round on its own
+is not yet shown to help. The left turns are what is left.
 
 ## Not here yet
 

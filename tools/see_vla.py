@@ -2,10 +2,17 @@
 
     python tools/see_vla.py [--checkpoint smolvla-v1] [--episode sim2-031] [--frames 40,120]
                             [--out runs/drive/reports/see-smolvla-v1] [--video]
+    python tools/see_vla.py --project runs/carla --checkpoint smolvla-carla-v3 --episode carla3-town01-036
 
 Run it like tools/probe_vla.py: with the Python of an environment that has lerobot, from the
 repository root, with PYTHONPATH=. and HF_HOME set. docs/study/17-debugging-the-model.md
-explains how to read the images. For each frame it writes <out>/<episode>-<frame>.png:
+explains how to read the images.
+
+The model gets what it was trained on: each frame's own sentence (a CARLA episode's turn
+commands; --task gives one sentence to every frame), and the state cut to the checkpoint's
+width (a CARLA model from v2 on, trained with `export --state speed_mps`, gets the speed
+alone). The token grid and the layers' kinds (self- or cross-attention) are read from the
+model's configuration. For each frame it writes <out>/<episode>-<frame>.png:
 
     camera        the frame, with the steering the model and the teacher (if labelled) chose
     model input   the image SigLIP gets after LeRobot's resize_with_pad, cut into the cells that
@@ -34,9 +41,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from drive.learn.label import read_labels
+from drive.learn.label import frame_tasks, read_labels
 from drive.learn.project import Project
-from drive.policy.lerobot_backend import LeRobotBackend
+from drive.policy.lerobot_backend import LeRobotBackend, fit_state
 from drive.viewer import CYAN, DARK, GREEN, GREY, MAGENTA, ORANGE, WHITE, YELLOW, Plot, text
 
 TILE_W, TILE_H, TITLE = 480, 360, 34       # one view, and the caption above it
@@ -44,6 +51,7 @@ BATCH = 16                                 # images per forward pass
 BLUE, RED = (70, 130, 240), (235, 70, 60)
 FLOOR = 0.05                               # occlusion colours span at least +-0.05, so noise stays pale
 FILLS = {"mean": "its mean colour", "grey": "grey", "black": "black"}
+SIM_TASK = "drive along the track"         # the sentence of an episode that records none (the simulator's)
 
 
 def cells(height: int, width: int, side: tuple[int, int], grid: int) -> list[tuple[int, int, int, int, int, int]]:
@@ -71,13 +79,25 @@ class Seer:
         self.torch, self.config = self.backend.torch, self.backend.config
         self.vlm = self.backend.policy.model.vlm_with_expert
         self.side = tuple(self.config.resize_imgs_with_padding)      # (width, height) SigLIP gets
+        vlm = self.vlm.get_vlm_model()
+        # SigLIP cuts the image into patches; the connector merges scale x scale of them into one token
+        self.grid = self.side[0] // (vlm.vision_model.config.patch_size * vlm.connector.scale_factor)
+        # The layers a denoising step runs the action expert in, and how each attends: "self" to the
+        # prefix and the chunk, or "cross" to the prefix alone (smolvlm_with_expert.py, forward)
+        experts = self.vlm.get_model_layers([vlm.text_model, self.vlm.lm_expert])[1]
+        every = self.vlm.self_attn_every_n_layers
+        self.layer_ids = [i for i, expert in enumerate(experts) if expert is not None]
+        self.layer_kinds = ["self" if "cross" not in self.vlm.attention_mode or (every > 0 and i % every == 0)
+                            else "cross" for i in self.layer_ids]
 
     def noise(self, rng, n: int) -> np.ndarray:
         return rng.standard_normal((n, self.config.chunk_size, self.config.max_action_dim)).astype(np.float32)
 
     def run(self, images: np.ndarray, state: np.ndarray, task: str, noise: np.ndarray) -> np.ndarray:
-        """`images` (B, H, W, 3) uint8 and `noise` (B, chunk, width), one state and task -> (B, chunk, 2)."""
+        """`images` (B, H, W, 3) uint8 and `noise` (B, chunk, width), one state and task -> (B, chunk, 2).
+        `state` is `[speed, steer]`; a checkpoint trained on the speed alone gets the speed alone."""
         torch, out = self.torch, []
+        state = fit_state(np.asarray(state, np.float32), self.backend.state_width)
         for start in range(0, len(images), BATCH):
             part = torch.from_numpy(np.ascontiguousarray(images[start:start + BATCH])).permute(0, 3, 1, 2).float()
             n = len(part)
@@ -124,14 +144,18 @@ class Seer:
 
         steps = self.config.num_steps
         layers = len(records) // steps
+        if layers * steps != len(records) or layers != len(self.layer_ids):
+            raise ValueError(f"{len(records)} attention calls in {steps} denoising steps; expected "
+                             f"{len(self.layer_ids)} a step, one per layer with an action expert")
         prefix = min(r.shape[-1] for r in records)
         on_prefix = np.stack([r[..., :prefix] for r in records]).reshape(steps, layers, *records[0].shape[:2], prefix)
         on_chunk = np.stack([r[..., prefix:].sum(-1) for r in records]).reshape(steps, layers, *records[0].shape[:2])
         sentence, state_tokens = seen["sentence"], 1
         tokens = prefix - sentence - state_tokens
         grid = int(round(tokens ** 0.5))
-        if grid * grid != tokens:
-            raise ValueError(f"{tokens} image tokens is not a square grid: is the prefix not image, sentence, state?")
+        if grid * grid != tokens or grid != self.grid:
+            raise ValueError(f"{tokens} image tokens, expected {self.grid} x {self.grid} from the vision encoder: "
+                             "is the prefix not image, sentence, state?")
         by_layer = on_prefix.mean(axis=(0, 2, 3))                              # (layers, prefix)
         chunk_by_layer = on_chunk.mean(axis=(0, 2, 3))
         mass = lambda a, b: by_layer[:, a:b].sum(-1)
@@ -139,6 +163,7 @@ class Seer:
             "chunks": chunks,
             "input": ((seen["image"].transpose(1, 2, 0) + 1.0) * 127.5).clip(0, 255).astype(np.uint8),
             "grid": grid,
+            "layer_ids": self.layer_ids, "layer_kinds": self.layer_kinds,
             "layer_maps": by_layer[:, :tokens].reshape(layers, grid, grid),    # share of all attention
             "layer_mass": np.stack([mass(0, tokens), mass(tokens, tokens + sentence),
                                     mass(tokens + sentence, prefix), chunk_by_layer], axis=1),
@@ -333,13 +358,20 @@ def layers_panel(name, frame, seen):
                 view[y0:y1, x0:x1] = (view[y0:y1, x0:x1] * 0.3 + colours[r, c] * 0.7).astype(np.uint8)
         canvas[y:y + size, x:x + size] = view
         m = mass[layer] / mass[layer].sum()
-        kind = "self" if layer % 2 == 0 else "cross"
-        text(canvas, f"L{layer} {kind}: image {100 * m[0]:.0f}%  sent {100 * m[1]:.0f}%", x, y + size + 15, WHITE, 0.38)
+        kind, index = seen["layer_kinds"][layer], seen["layer_ids"][layer]
+        text(canvas, f"L{index} {kind}: image {100 * m[0]:.0f}%  sent {100 * m[1]:.0f}%", x, y + size + 15, WHITE, 0.38)
         text(canvas, f"state {100 * m[2]:.0f}%  chunk {100 * m[3]:.0f}%", x, y + size + 30, GREY, 0.36)
     return canvas
 
 
-def video(seer, name, data, labels, task, path, every, rng, boxes):
+def told(tasks) -> str:
+    """The sentence of a set of frames, for a caption: the one, or how many there were."""
+    kinds = sorted(set(tasks))
+    return f"task '{kinds[0]}'" if len(kinds) == 1 else f"each frame's own sentence ({len(kinds)} kinds)"
+
+
+def video(seer, name, data, labels, tasks, path, every, rng, boxes):
+    """`tasks`: the sentence for each frame of the episode."""
     dt = float(np.median(np.diff(data["t"])))
     scale = TILE_W / data["images"].shape[2]
     height = int(data["images"].shape[1] * scale)
@@ -347,7 +379,7 @@ def video(seer, name, data, labels, task, path, every, rng, boxes):
     noise = seer.noise(rng, 1)                       # one noise for the whole episode: only the frame changes
     for i in range(0, len(data["t"]), every):
         image, state = data["images"][i], data["states"][i]
-        seen = seer.look(image, state, task, noise)
+        seen = seer.look(image, state, tasks[i], noise)
         share = seen["layer_maps"].mean(0)
         share = share / share.sum()
         values = np.array([share[r, c] for r, c, *_ in boxes])
@@ -367,12 +399,13 @@ def video(seer, name, data, labels, task, path, every, rng, boxes):
     writer.release()
 
 
-def summary(seer, name, episode, data, task, noise, fill, steps, every):
-    """Attention and occlusion averaged over every Nth frame: where the model looks on the whole drive."""
+def summary(seer, name, episode, data, tasks, noise, fill, steps, every):
+    """Attention and occlusion averaged over every Nth frame: where the model looks on the whole drive.
+    `tasks`: the sentence for each frame of the episode."""
     frames = list(range(0, len(data["t"]) - steps, every))
     maps, moved, mass = [], [], []
     for i in frames:
-        image, state = data["images"][i], data["states"][i]
+        image, state, task = data["images"][i], data["states"][i], tasks[i]
         seen = seer.look(image, state, task, noise)
         boxes = seer.cells(*image.shape[:2], seen["grid"])
         moved.append(np.abs(seer.occlusion(image, state, task, noise, seen["chunks"], boxes, fill, steps)))
@@ -381,9 +414,10 @@ def summary(seer, name, episode, data, task, noise, fill, steps, every):
     grid, share, moved, mass = seen["grid"], np.mean(maps, 0), np.mean(moved, 0), np.mean(mass, 0)
 
     canvas = np.full((40 + TITLE + TILE_H + 10, 3 * TILE_W, 3), DARK, np.uint8)
-    text(canvas, f"{name}  {episode}: {len(frames)} frames (every {every}th), {len(noise)} noises, task '{task}'",
-         10, 26, WHITE, 0.55)
-    first = dict(seen, input=seer.look(data["images"][frames[0]], data["states"][frames[0]], task, noise[:1])["input"],
+    text(canvas, f"{name}  {episode}: {len(frames)} frames (every {every}th), {len(noise)} noises, "
+                 f"{told([tasks[i] for i in frames])}", 10, 26, WHITE, 0.55)
+    first = dict(seen, input=seer.look(data["images"][frames[0]], data["states"][frames[0]], tasks[frames[0]],
+                                       noise[:1])["input"],
                  layer_maps=share[None])
     view, _ = attention_view(first, TILE_H, grid)
     padded = 1 - sum(share[r, c] for r, c, *_ in boxes)
@@ -419,7 +453,8 @@ def summary(seer, name, episode, data, task, noise, fill, steps, every):
             text(canvas, f"{100 * value:.0f}%", x0 + 66 + int(value * width), yy + 11, colour, 0.38)
         if not any(b[0] == r for b in boxes):
             text(canvas, "padding", x0 + 140, y + int(band / 2) + 4, GREY, 0.38)
-    numbers = {"checkpoint": name, "episode": episode, "frames": frames, "noises": len(noise), "fill": fill,
+    numbers = {"checkpoint": name, "episode": episode, "frames": frames, "tasks": [tasks[i] for i in frames],
+               "noises": len(noise), "fill": fill,
                "steps": steps, "attention_share": dict(zip(("image", "sentence", "state", "chunk"), mass.round(4).tolist())),
                "attention_on_image_tokens": share.round(4).tolist(),
                "attention_by_row": rows_attention.round(4).tolist(), "steer_sensitivity_by_row": rows_moved.round(4).tolist(),
@@ -447,7 +482,8 @@ def main() -> int:
                              "a directory with an episode.npz, such as one written by `sim --record`")
     parser.add_argument("--frames", default="", help="comma-separated frame indices, or times such as 41.7s "
                                                      "(default: hardest left, hardest right, straightest at speed)")
-    parser.add_argument("--task", default="drive along the track")
+    parser.add_argument("--task", help="one sentence for every frame (default: each frame's own: the episode's "
+                                       f"tasks or meta.json's task, else '{SIM_TASK}')")
     parser.add_argument("--noises", type=int, default=4, help="starting noises to average over (at most 16)")
     parser.add_argument("--steps", type=int, default=4, help="chunk steps the occlusion measures (the ones played)")
     parser.add_argument("--fill", choices=("mean", "grey", "black"), default="mean", help="what hides a cell")
@@ -473,6 +509,7 @@ def main() -> int:
     episode = Path(args.episode) if Path(args.episode, "episode.npz").is_file() else args.project / "episodes" / args.episode
     data, labels = np.load(episode / "episode.npz"), read_labels(episode)
     args.episode = episode.name
+    tasks = [args.task] * len(data["t"]) if args.task else frame_tasks(episode, SIM_TASK)
     dt = float(np.median(np.diff(data["t"])))
     frames = ([frame_at(f, data["t"]) for f in args.frames.split(",")] if args.frames else
               [] if args.summary else
@@ -481,13 +518,13 @@ def main() -> int:
     boxes = None
     for frame in frames:
         started = time.perf_counter()
-        image, state = data["images"][frame], data["states"][frame]
+        image, state, task = data["images"][frame], data["states"][frame], tasks[frame]
         plan = None if labels is None else labels["plans"][frame]
-        seen = seer.look(image, state, args.task, noise)
+        seen = seer.look(image, state, task, noise)
         boxes = seer.cells(*image.shape[:2], seen["grid"])
-        moved = seer.occlusion(image, state, args.task, noise, seen["chunks"], boxes, args.fill, args.steps)
+        moved = seer.occlusion(image, state, task, noise, seen["chunks"], boxes, args.fill, args.steps)
         stem = out / f"{args.episode}-{frame:03d}"
-        canvas = panel(name, frame, float(data["t"][frame]), image, state, args.task, seen, plan, dt, boxes, moved,
+        canvas = panel(name, frame, float(data["t"][frame]), image, state, task, seen, plan, dt, boxes, moved,
                        args.fill, args.steps)
         cv2.imwrite(f"{stem}.png", cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
         cv2.imwrite(f"{stem}-layers.png", cv2.cvtColor(layers_panel(name, frame, seen), cv2.COLOR_RGB2BGR))
@@ -495,7 +532,8 @@ def main() -> int:
         mass = seen["layer_mass"].mean(0)
         stem.with_suffix(".json").write_text(json.dumps({
             "checkpoint": str(checkpoint), "episode": args.episode, "frame": frame, "t": float(data["t"][frame]),
-            "state": state.tolist(), "task": args.task, "noises": args.noises, "seed": args.seed,
+            "state": state.tolist(), "state_given": fit_state(state, seer.backend.state_width).tolist(),
+            "task": task, "noises": args.noises, "seed": args.seed,
             "steer_model": float(seen["chunks"][:, :args.steps, 0].mean()),
             "steer_teacher": None if plan is None else float(plan[:args.steps, 0].mean()),
             "attention_share": dict(zip(("image", "sentence", "state", "chunk"), (mass / mass.sum()).round(4).tolist())),
@@ -513,7 +551,7 @@ def main() -> int:
 
     if args.summary:
         started = time.perf_counter()
-        canvas, numbers = summary(seer, name, args.episode, data, args.task, noise, args.fill, args.steps,
+        canvas, numbers = summary(seer, name, args.episode, data, tasks, noise, args.fill, args.steps,
                                   args.summary)
         stem = out / f"{args.episode}-summary-{args.fill}"
         cv2.imwrite(f"{stem}.png", cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
@@ -527,8 +565,8 @@ def main() -> int:
         started = time.perf_counter()
         if boxes is None:
             boxes = seer.cells(*data["images"].shape[1:3], seer.look(data["images"][0], data["states"][0],
-                                                                      args.task, noise[:1])["grid"])
-        video(seer, name, data, labels, args.task, path, args.every, rng, boxes)
+                                                                      tasks[0], noise[:1])["grid"])
+        video(seer, name, data, labels, tasks, path, args.every, rng, boxes)
         print(f"{path}  ({time.perf_counter() - started:.0f} s)")
     return 0
 

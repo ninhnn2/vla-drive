@@ -150,9 +150,9 @@ regression ([chapters 8](08-imitation-learning.md)–[10](10-model-training.md))
 
 [`CnnPolicy`](../../drive/policy/cnn.py#L13):
 
-- loads a checkpoint with [`model.load`](../../drive/learn/model.py#L42); PyTorch is
+- loads a checkpoint with [`model.load`](../../drive/learn/model.py#L49); PyTorch is
   imported lazily, so the rest of the stack runs without it;
-- [`infer`](../../drive/policy/cnn.py#L26): shrink the first camera image to 96×128
+- [`infer`](../../drive/policy/cnn.py#L27): shrink the first camera image to 96×128
   with the **same function used in training** ([`shrink`](../../drive/learn/dataset.py#L15)),
   run the network, wrap the `(16, 2)` output as `ActionChunk(actions, plan_dt, obs.t)`.
 
@@ -206,7 +206,7 @@ return ActionChunk(np.clip(actions, -1.0, 1.0), self.chunk_dt, obs.t)
 ### What is and is not verified
 
 - **[TESTED]** `PolicyTests.test_backend_policy_adapts_a_vla_backend`
-  ([`tests/test_drive.py`](../../tests/test_drive.py#L367)): with a fake backend
+  ([`tests/test_drive.py`](../../tests/test_drive.py#L369)): with a fake backend
   returning a `(50, 32)` array, the adapter produces a `(50, 2)` chunk, clips an
   out-of-range throttle, passes the state and task through, numbers the observations
   and draws different noise each time.

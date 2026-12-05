@@ -610,7 +610,7 @@ that part are the supervisor at work.
 ### Analyse the log
 
 `--log` writes one row per 20 ms tick
-([`ActionLog`](../../drive/recorder.py#L62)): `t, new_chunk, chunk_t_obs,
+([`ActionLog`](../../drive/recorder.py#L89)): `t, new_chunk, chunk_t_obs,
 plan_age_ms, cmd_steer, cmd_throttle, steer, throttle, overrides, speed_mps,
 wheel_steer, lateral_m`.
 
@@ -662,7 +662,7 @@ Change one component, keep the rest, and see whether the symptom moves with it:
 Add a configuration to `.vscode/launch.json` that uses the LeRobot environment's
 Python (`.venv-vla`, or your `VLA_VENV`), then set breakpoints in
 [`LeRobotBackend.infer`](../../drive/policy/lerobot_backend.py),
-[`ChunkExecutor.action`](../../drive/control/executor.py#L34) or
+[`ChunkExecutor.action`](../../drive/control/executor.py#L40) or
 [`SafetySupervisor.filter`](../../drive/safety.py#L33), or in LeRobot's
 `modeling_smolvla.py` (`embed_prefix`, `sample_actions`):
 
@@ -712,7 +712,7 @@ call, restore. It changes nothing on disk and needs no debugger.
 
 | Symptom | Cause | Check |
 |---|---|---|
-| drives well offline, badly in the loop | latency higher than evaluated, or `chunk_dt_s` wrong | `latency_ms_mean`; the chunk's `dt` in the debug panel (0.1 s for 10 Hz data) |
+| drives well offline, badly in the loop | latency higher than evaluated, or `chunk_dt_s` wrong | `latency_ms_mean`; the chunk's `dt` in the debug panel (0.1 s for 10 Hz data). A checkpoint trained elsewhere (Colab) names a dataset that is not here: loading it prints "assuming 10 actions a second"; set `VLA_FPS` if its data had another rate |
 | "Feature mismatch … camera1" at training | camera names differ | `--rename_map` |
 | "All image features are missing from the batch" | the image was passed under a key the pre-processor does not rename to `camera1` | `LeRobotBackend.camera` (printed by the probe) against the checkpoint's `policy_preprocessor.json` |
 | absurd actions, e.g. full lock | normalisation statistics from another dataset | the checkpoint's `policy_preprocessor_step_*_normalizer_processor.safetensors` |

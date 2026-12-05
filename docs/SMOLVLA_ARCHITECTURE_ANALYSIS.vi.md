@@ -87,8 +87,8 @@ Bảy phát hiện kỹ sư cần biết trước khi thay đổi bất cứ th�
 | VLM | `HuggingFaceTB/SmolVLM2-500M-Video-Instruct` (`vlm_model_name`) | **[config]** |
 | Checkpoint đã fine-tune | `runs/drive/vla/smolvla-v1/checkpoints/last/pretrained_model/` (`model.safetensors` 906 MB, 500 tensor) | **[run]** |
 | Lệnh train | `lerobot-train --policy.path=lerobot/smolvla_base …` ([Lab 15, bước 2](study/15-hands-on-labs.md#step-2-fine-tune-about-13-minutes)) | **[config]** `train_config.json` |
-| Suy luận trong stack | [`LeRobotBackend`](../drive/policy/lerobot_backend.py#L34) phía sau [`BackendPolicy`](../drive/policy/vla.py#L31) | **[code]** |
-| Dataset | `local/vla-drive`, LeRobotDataset v3 do [`export`](../drive/learn/export.py#L75) ghi: 82 episode, 24 876 frame, 10 fps | **[run]** |
+| Suy luận trong stack | [`LeRobotBackend`](../drive/policy/lerobot_backend.py#L111) phía sau [`BackendPolicy`](../drive/policy/vla.py#L31) | **[code]** |
+| Dataset | `local/vla-drive`, LeRobotDataset v3 do [`export`](../drive/learn/export.py#L128) ghi: 82 episode, 24 876 frame, 10 fps | **[run]** |
 
 ### 1.2 Tham số kiến trúc của checkpoint này
 
@@ -185,7 +185,7 @@ LayerNorm cuối (`TF:smolvlm/modeling_smolvlm.py:62`, `:308`) **[code]** **[run
 | Bước | Ở đâu | Tensor |
 |---|---|---|
 | khung hình từ simulator | [`World.image`](../drive/sim/world.py) | `uint8 [240, 320, 3]` RGB |
-| sang float, CHW | [`LeRobotBackend.infer`](../drive/policy/lerobot_backend.py#L70) | `float32 [3, 240, 320]` trong [0, 1] |
+| sang float, CHW | [`LeRobotBackend.infer`](../drive/policy/lerobot_backend.py#L147) | `float32 [3, 240, 320]` trong [0, 1] |
 | đổi tên `front` → `camera1`, thêm chiều batch | bước 0–1 của preprocessor | `[1, 3, 240, 320]` |
 | chuẩn hoá | `VISUAL: IDENTITY` (thống kê ImageNet trong file stats không được dùng) | không đổi |
 | `resize_with_pad(512, 512, pad_value=0)` | `LR:…/modeling_smolvla.py:136`, gọi ở `:432` | bilinear về 512 × 384, rồi 128 hàng giá trị 0 ở **trên** (pad luôn nằm bên trái và bên trên) |
@@ -638,15 +638,15 @@ chuẩn, vì vậy ga nhảy lên 0,88 ở đó (mục 6.6).
 
 Chiều đầu ra 0 là **steer** (+1 là đánh hết lái sang trái), chiều 1 là **throttle** (+1 hết
 ga, −1 phanh hết, không có số lùi), đúng như [`drive/types.py`](../drive/types.py) định nghĩa
-và [`export.features`](../drive/learn/export.py#L44) đặt tên. 30 chiều pad bị bỏ đi
+và [`export.features`](../drive/learn/export.py#L74) đặt tên. 30 chiều pad bị bỏ đi
 (`_get_action_chunk`, `:299`).
 
 ### 6.4 Action của chuyên gia hay action đã bị nhiễu? **[run]**
 
-[`collect`](../drive/learn/collect.py#L120) lái bằng tay lái của giáo viên cộng một nhiễu
-Ornstein–Uhlenbeck ([`Disturbance`](../drive/learn/collect.py#L31), cường độ 0,25, tương quan
+[`collect`](../drive/learn/collect.py#L156) lái bằng tay lái của giáo viên cộng một nhiễu
+Ornstein–Uhlenbeck ([`Disturbance`](../drive/learn/collect.py#L37), cường độ 0,25, tương quan
 0,5 s). Với mỗi frame, nó ghi action **thực sự áp lên xe** và plan sạch 16 bước của giáo viên.
-Theo mặc định, [`export`](../drive/learn/export.py#L68) ghi `plans[i, 0]`, tức action đầu tiên
+Theo mặc định, [`export`](../drive/learn/export.py#L103) ghi `plans[i, 0]`, tức action đầu tiên
 mà giáo viên **muốn** làm. Đã kiểm tra trên dataset đã export: với `sim2-003`, cột `action` khớp
 tuyệt đối `plan[0]` của giáo viên (lệch tối đa 0,0) và lệch tới 1,0 so với action thực sự áp lên
 xe. Vậy SmolVLA học **action của chuyên gia dọc theo quỹ đạo bị nhiễu** (DART).
@@ -671,7 +671,7 @@ flowchart LR
 - [`BackendPolicy.infer`](../drive/policy/vla.py#L41) gửi `[speed, steer]`, rút noise mới từ bộ
   sinh số ngẫu nhiên của chính nó ở mỗi lần gọi, cắt chunk về [−1, 1] và gắn thời điểm quan sát.
 - `chunk_dt_s` lấy từ fps của dataset thông qua `train_config.json`
-  ([`chunk_dt_s`](../drive/policy/lerobot_backend.py#L23)). File đó ghi đường dẫn trên laptop
+  ([`chunk_dt_s`](../drive/policy/lerobot_backend.py#L24)). File đó ghi đường dẫn trên laptop
   dùng để train, nên trên máy này nó rơi về giá trị mặc định 0,1 s, tình cờ lại đúng.
 - Dự án gọi `predict_action_chunk` ở mỗi lượt suy luận và **không** dùng hàng đợi `select_action`
   của LeRobot (`n_action_steps`).
@@ -908,8 +908,8 @@ viện FFmpeg mà PC này không có).
 | `apply_rope` | `:39` | rotary embedding, base 10 000 |
 | `CosineDecayWithWarmupSchedulerConfig.build` | `LR:optim/schedulers.py:100` | lịch learning rate tự co |
 | `update_policy` | `LR:scripts/lerobot_train.py:71` | forward, backward, cắt gradient, bước optimizer |
-| `export.frames` | [`drive/learn/export.py:53`](../drive/learn/export.py#L53) | action nào trở thành nhãn |
-| `LeRobotBackend.infer` | [`drive/policy/lerobot_backend.py:70`](../drive/policy/lerobot_backend.py#L70) | các processor quanh policy |
+| `export.frames` | [`drive/learn/export.py:84`](../drive/learn/export.py#L84) | action nào trở thành nhãn |
+| `LeRobotBackend.infer` | [`drive/policy/lerobot_backend.py:147`](../drive/policy/lerobot_backend.py#L147) | các processor quanh policy |
 | `BackendPolicy.infer` | [`drive/policy/vla.py:41`](../drive/policy/vla.py#L41) | state, noise, cắt giá trị |
-| `ChunkExecutor.action` | [`drive/control/executor.py:34`](../drive/control/executor.py#L34) | action cho thời điểm hiện tại |
-| `DriveLoop.step` | [`drive/loop.py:32`](../drive/loop.py#L32) | một nhịp 50 Hz |
+| `ChunkExecutor.action` | [`drive/control/executor.py:40`](../drive/control/executor.py#L40) | action cho thời điểm hiện tại |
+| `DriveLoop.step` | [`drive/loop.py:34`](../drive/loop.py#L34) | một nhịp 50 Hz |

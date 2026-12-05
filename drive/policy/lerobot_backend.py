@@ -21,14 +21,26 @@ from types import SimpleNamespace
 import numpy as np
 
 
-def chunk_dt_s(checkpoint: Path, default: float = 0.1) -> float:
-    """Seconds between the model's actions: 1 / fps of the dataset it was fine-tuned on."""
+def chunk_dt_s(checkpoint: Path, default: float = 0.1, log=print) -> float:
+    """Seconds between the model's actions: 1 / fps of the dataset it was fine-tuned on.
+
+    The rate is read from the dataset that train_config.json names. A checkpoint trained on another
+    machine (Colab) names a dataset that is not here: then $VLA_FPS gives the rate, or `default` is
+    used, and said, because a wrong rate plays every chunk too fast or too slow without an error.
+    """
+    if os.environ.get("VLA_FPS"):
+        return 1.0 / float(os.environ["VLA_FPS"])
+    named = None
     for config in (Path(checkpoint) / "train_config.json", Path(checkpoint).parent / "train_config.json"):
         if config.is_file():
             root = json.loads(config.read_text()).get("dataset", {}).get("root")
             info = Path(root or "") / "meta" / "info.json"
             if root and info.is_file():
                 return 1.0 / float(json.loads(info.read_text())["fps"])
+            named = named or root
+    why = f"the dataset it was trained on ({named}) is not on this machine" if named else "it has no train_config.json"
+    log(f"note: {checkpoint}: {why}; assuming {1.0 / default:g} actions a second (set VLA_FPS if its dataset "
+        "had another rate)")
     return default
 
 

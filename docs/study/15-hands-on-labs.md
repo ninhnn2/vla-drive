@@ -480,7 +480,7 @@ off, start it, and record only the return. Why might this be worth more than lap
 
 **Objective.** Separate what exists from what is planned, and plan the next step.
 **Prerequisites.** [Chapters 13](13-vla-and-smolvla.md) and [14](14-jetson-deployment.md).
-**Files.** [`drive/policy/vla.py`](../../drive/policy/vla.py), [`tests/test_drive.py`](../../tests/test_drive.py#L367).
+**Files.** [`drive/policy/vla.py`](../../drive/policy/vla.py), [`tests/test_drive.py`](../../tests/test_drive.py#L369).
 
 A reading and design lab; no model is run.
 
@@ -658,6 +658,7 @@ What each choice does:
 | `--dataset.eval_split=0.1 --eval_steps=500` | hold out 9 of the 82 episodes and report their loss every 500 steps |
 | `--batch_size=16` | fits in 8 GB. 32 ran out of memory (with chunk 50; not retried with 16) |
 | `--policy.push_to_hub=false` | the default is **true**; without this LeRobot wants a Hub repository to upload to |
+| `--dataset.video_backend=pyav` | only where torchcodec finds no FFmpeg libraries on the system (`export` prints which decoder works here, and puts it in the command it prints). Without it there, training stops at the first batch with "Could not load libtorchcodec" |
 | `--output_dir=runs/drive/vla/smolvla-v1` | where `Project.vla("smolvla-v1")` looks; `runs/` is not in git |
 
 *Expected:* `73 train, 9 eval`, `num_learnable_params=99880992 (100M)` of 450 M,
@@ -767,6 +768,7 @@ again with other settings.
 |---|---|---|
 | `Feature mismatch … Missing features: ['observation.images.camera1', …]` | camera names differ from the pre-trained model's | `--rename_map` as above |
 | `'repo_id' argument missing` | `push_to_hub` defaults to true | `--policy.push_to_hub=false` |
+| `RuntimeError: Could not load libtorchcodec` | torchcodec needs FFmpeg 4 to 8 installed on the system | `--dataset.video_backend=pyav` (PyAV brings its own FFmpeg), or install FFmpeg |
 | `CUDA out of memory` | batch too large for 8 GB | `--batch_size=16` or 8 |
 | the disk fills up | `HF_HOME` not set: the model went to `~/.cache` | export `HF_HOME` in every shell |
 | `export needs LeRobot` / `the vla policy needs LeRobot` | the command ran with the system Python | use `$V -m drive …` |

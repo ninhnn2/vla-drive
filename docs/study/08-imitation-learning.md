@@ -95,7 +95,7 @@ Three ways to get them:
 | **DART** (Laskey et al. 2017) | add noise to the *expert's executed actions* while recording, and store the expert's *intended* action as the label | one pass; needs the intended action | **implemented** in `collect` |
 | Extra cameras with a steering offset (Bojarski et al. 2016) | synthesise off-centre views | hardware and a heuristic | not used |
 
-[`collect`](../../drive/learn/collect.py#L120) does DART:
+[`collect`](../../drive/learn/collect.py#L156) does DART:
 
 ```python
 steer, throttle = teacher.act(world.state)                          # what the teacher wants
@@ -112,7 +112,7 @@ recorder.add(t, image, speed, steer_pos, applied, teacher.infer(obs))   # label:
   "the plan that returns to the centreline".
 
 The disturbance is an **Ornstein–Uhlenbeck process**
-([`Disturbance`](../../drive/learn/collect.py#L31)): random, but smooth in time.
+([`Disturbance`](../../drive/learn/collect.py#L37)): random, but smooth in time.
 
 $$n_{k+1} = n_k - n_k\,\frac{dt}{\tau_c} + \sigma\sqrt{\frac{2\,dt}{\tau_c}}\ \xi_k, \qquad \xi_k \sim \mathcal{N}(0, 1)$$
 
@@ -163,7 +163,7 @@ closed-loop test answers the second ([chapter 11](11-model-evaluation.md)).
 
 ### The pipeline warns you
 
-[`validate`](../../drive/learn/validate.py#L62) flags such a dataset without training
+[`validate`](../../drive/learn/validate.py#L67) flags such a dataset without training
 anything. For teacher-labelled episodes it compares the steering that was *applied*
 with the first action of the plan (what the teacher *wanted*). If the median
 difference, averaged over episodes, is under 0.02:

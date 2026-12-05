@@ -35,6 +35,12 @@ the model has to read the road. The speed stays: a picture does not say how fast
 A model reads the first n of [speed_mps, steer]: `LeRobotBackend` cuts the state to the
 width its checkpoint was trained on, so --state is one of the two prefixes.
 
+Reading it back. LeRobot decodes the videos with torchcodec when it is installed, and torchcodec
+needs FFmpeg's libraries (4 to 8) on the system; without them it fails on the first frame
+(`RuntimeError: Could not load libtorchcodec`), in training as anywhere. PyAV, which LeRobot
+also installs, brings its own FFmpeg. `video_backend()` says which one works here, and the
+`lerobot-train` command printed at the end passes it.
+
 LeRobot assumes frame i is at i / fps. Episodes from `collect` are exactly 0.1 s apart;
 ROS 2 recordings jitter by up to about 40 ms. Frames are kept as recorded, and an
 episode whose timing strays by half a period or more is refused.
@@ -101,6 +107,15 @@ def frames(episode: Path, action: str = "intended", state=STATE) -> tuple[dict, 
     return meta, rows
 
 
+def video_backend() -> str:
+    """The decoder LeRobot can read the videos with here: torchcodec if it finds FFmpeg's libraries, else pyav."""
+    try:
+        from torchcodec.decoders import VideoDecoder  # noqa: F401  (raises when no FFmpeg it can load is found)
+    except (ImportError, OSError, RuntimeError):
+        return "pyav"
+    return "torchcodec"
+
+
 def matches(name: str, patterns: str) -> bool:
     """`name` matches one of the comma-separated shell patterns: 'carla3-*,dagger1-*'."""
     return any(fnmatch(name, pattern.strip()) for pattern in patterns.split(","))
@@ -153,7 +168,7 @@ def export(directory: Path, out: Path, repo_id: str = "local/vla-drive", match: 
     finally:
         dataset.finalize()
     return {"episodes": len(found), "frames": total, "fps": int(fps), "image": list(shape), "action": action,
-            "state": list(state),
+            "state": list(state), "video_backend": video_backend(),
             "robot_type": robot, "root": str(out), "repo_id": repo_id,
             "seconds": round(time.perf_counter() - started, 1)}
 
@@ -186,5 +201,8 @@ def run(project: Project, args) -> int:
           f"  train with: lerobot-train --policy.path=lerobot/smolvla_base "
           f"--dataset.repo_id={done['repo_id']} --dataset.root={Path(done['root']).resolve()} "
           f"--rename_map='{{\"{CAMERA}\": \"observation.images.camera1\"}}' "
+          f"--dataset.video_backend={done['video_backend']} "
           f"--policy.chunk_size=16 --policy.n_action_steps=16 --policy.push_to_hub=false ...")
+    if done["video_backend"] == "pyav":
+        print("  (pyav: torchcodec finds no FFmpeg libraries on this system, and would fail to read the videos)")
     return 0

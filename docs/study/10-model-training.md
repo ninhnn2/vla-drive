@@ -1,6 +1,6 @@
 # 10 · Model training
 
-**[TESTED]** by `LearnTests` in [`tests/test_drive_learn.py`](../../tests/test_drive_learn.py#L640)
+**[TESTED]** by `LearnTests` in [`tests/test_drive_learn.py`](../../tests/test_drive_learn.py#L743)
 (skipped when PyTorch is absent; run `make test` in the container).
 
 ## What problem are we solving?
@@ -25,7 +25,7 @@ Two steps, split on purpose between NumPy and the network.
 240×320 → 96×128 with `cv2.INTER_AREA` (area averaging, the right filter for
 downscaling). The docstring states the rule: "Used for training and at inference: keep
 them identical." Training calls it in `dataset.load`; inference calls it in
-[`CnnPolicy.infer`](../../drive/policy/cnn.py#L26). A different resize at inference
+[`CnnPolicy.infer`](../../drive/policy/cnn.py#L27). A different resize at inference
 (another interpolation, another aspect ratio) is a silent distribution shift.
 
 **2. Normalise, inside the network** ([`ChunkNet.forward`](../../drive/learn/model.py#L30)):
@@ -100,7 +100,7 @@ which is fine while there is only one sensible thing to do.
 
 ## Loss
 
-[`SmoothL1Loss(beta=0.05)`](../../drive/learn/train.py#L45), averaged over the batch,
+[`SmoothL1Loss(beta=0.05)`](../../drive/learn/train.py#L83), averaged over the batch,
 the 16 steps and both action components. For an error $e = \hat a - a$:
 
 $$
@@ -117,12 +117,12 @@ beyond 2.5 % of the range is treated as "large".
 
 The reported validation metric is simpler and more readable: the **mean absolute
 steering error** over all 16 steps, in units of full lock
-([`check`](../../drive/learn/train.py#L69)). 0.024 means 2.4 % of full lock, about 0.6°
+([`check`](../../drive/learn/train.py#L91)). 0.024 means 2.4 % of full lock, about 0.6°
 at the wheels.
 
 ## Data augmentation
 
-[`augment`](../../drive/learn/train.py#L20), applied per batch on the GPU:
+[`augment`](../../drive/learn/train.py#L22), applied per batch on the GPU:
 
 **Mirroring**, for a random half of each batch. A left bend becomes a right bend, so
 three things must change together:
@@ -145,7 +145,7 @@ real road it would not be.
 
 ## The training loop
 
-[`train`](../../drive/learn/train.py#L45):
+[`train`](../../drive/learn/train.py#L57):
 
 ```mermaid
 flowchart TD
@@ -167,7 +167,7 @@ flowchart TD
 | Epochs | 15 (`--epochs`) |
 | Batch | 128 |
 | Seed | 0 (`--seed`): `torch.manual_seed` and a seeded generator for shuffling and augmentation |
-| Device | CUDA if it works, else CPU ([`pick_device`](../../drive/learn/train.py#L32)) |
+| Device | CUDA if it works, else CPU ([`pick_device`](../../drive/learn/train.py#L41)) |
 
 The whole dataset is held on the device as `uint8` (12 000 × 96 × 128 × 3 = 442 MB)
 and indexed directly; there is no `DataLoader`. For a dataset this size that is the
@@ -186,7 +186,7 @@ held out.
 
 ## Checkpoints
 
-[`save`](../../drive/learn/model.py#L37) writes a dictionary:
+[`save`](../../drive/learn/model.py#L44) writes a dictionary:
 
 | Key | Content | Why it is in the file |
 |---|---|---|
@@ -196,11 +196,11 @@ held out.
 | `plan_dt` | 0.1 | so the policy stamps its chunks correctly |
 | `report` | the training history | provenance |
 
-[`load`](../../drive/learn/model.py#L42) uses `weights_only=True`: it refuses to
+[`load`](../../drive/learn/model.py#L49) uses `weights_only=True`: it refuses to
 unpickle arbitrary Python objects, so a checkpoint from an untrusted source cannot run
 code. The same report is written beside the model as `<version>.json`.
 
-**A version is never overwritten** ([`train.run`](../../drive/learn/train.py#L115)):
+**A version is never overwritten** ([`train.run`](../../drive/learn/train.py#L174)):
 "a trained model is not replaced, choose another version". Reports and comparisons
 refer to versions; they must keep meaning what they meant.
 

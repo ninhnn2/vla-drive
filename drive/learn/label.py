@@ -11,6 +11,7 @@ touches a recording.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,19 @@ def read_labels(episode: Path) -> dict | None:
         return None
     data = np.load(path)
     return {"plans": data["plans"], "valid": data["valid"], "dt": float(data["dt"]), "source": str(data["source"])}
+
+
+def frame_tasks(episode: Path, default: str) -> list[str]:
+    """The sentence the driver was told at each frame: the episode's `tasks` when it was recorded (CARLA,
+    where the sentence changes near a junction), else meta.json's `task`, else `default`."""
+    episode = Path(episode)
+    with np.load(episode / "episode.npz") as data:
+        if "tasks" in data.files:
+            return [str(task) for task in data["tasks"]]
+        frames = len(data["t"])
+    meta = episode / "meta.json"
+    task = json.loads(meta.read_text()).get("task") if meta.is_file() else None
+    return [task or default] * frames
 
 
 def label(directory: Path, steps: int = PLAN_STEPS, dt: float = PLAN_DT_S, relabel: bool = False) -> dict:
