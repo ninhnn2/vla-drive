@@ -712,7 +712,7 @@ call, restore. It changes nothing on disk and needs no debugger.
 
 | Symptom | Cause | Check |
 |---|---|---|
-| drives well offline, badly in the loop | latency higher than evaluated, or `chunk_dt_s` wrong | `latency_ms_mean`; the chunk's `dt` in the debug panel (0.1 s for 10 Hz data) |
+| drives well offline, badly in the loop | latency higher than evaluated, or `chunk_dt_s` wrong | `latency_ms_mean`; the chunk's `dt` in the debug panel (0.1 s for 10 Hz data). A checkpoint trained elsewhere (Colab) names a dataset that is not here: loading it prints "assuming 10 actions a second"; set `VLA_FPS` if its data had another rate |
 | "Feature mismatch … camera1" at training | camera names differ | `--rename_map` |
 | "All image features are missing from the batch" | the image was passed under a key the pre-processor does not rename to `camera1` | `LeRobotBackend.camera` (printed by the probe) against the checkpoint's `policy_preprocessor.json` |
 | absurd actions, e.g. full lock | normalisation statistics from another dataset | the checkpoint's `policy_preprocessor_step_*_normalizer_processor.safetensors` |

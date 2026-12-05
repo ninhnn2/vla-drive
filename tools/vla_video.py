@@ -37,9 +37,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from drive.learn.label import read_labels
+from drive.learn.label import frame_tasks, read_labels
 from drive.viewer import CYAN, DARK, GREY, ORANGE, WHITE, Plot, text
-from tools.vla_app import CAMERA_H, CAMERA_W, STEPS_PLAYED, Lab, chunk_plot, path_view
+from tools.vla_app import CARLA_TASK, CAMERA_H, CAMERA_W, SIM_TASK, Lab, chunk_plot, path_view
 
 TIMELINE_H = 200                               # the strip chart at the bottom of each frame
 
@@ -89,8 +89,14 @@ def read_video(path: Path, rate: float, start: float = 0.0, seconds: float = 20.
     return np.stack(images), np.array(times)
 
 
-def read_episode(directory: Path, rate: float, start: float = 0.0, seconds: float = 30.0):
-    """Every Nth frame of a recorded episode: (images, times, states, plans or None)."""
+def default_task(lab: Lab) -> str:
+    """The sentence for a video, which records none: the project's (CARLA's, or the simulator's)."""
+    return CARLA_TASK if lab.carla else SIM_TASK
+
+
+def read_episode(directory: Path, rate: float, start: float = 0.0, seconds: float = 30.0, default: str = SIM_TASK):
+    """Every Nth frame of a recorded episode: (images, times, states, plans or None, the sentence of each frame:
+    the episode's own, CARLA's turn commands included, else `default`)."""
     data, labels = np.load(directory / "episode.npz"), read_labels(directory)
     t = data["t"] - data["t"][0]
     every = max(1, int(round(1.0 / (rate * float(np.median(np.diff(t)))))))
@@ -98,30 +104,33 @@ def read_episode(directory: Path, rate: float, start: float = 0.0, seconds: floa
     if not len(keep):
         raise ValueError(f"{directory.name} has no frames between {start:.1f} s and {start + seconds:.1f} s")
     plans = None if labels is None else labels["plans"][keep]
-    return data["images"][keep], t[keep], data["states"][keep].astype(np.float32), plans
+    tasks = [frame_tasks(directory, default)[i] for i in keep]
+    return data["images"][keep], t[keep], data["states"][keep].astype(np.float32), plans, tasks
 
 
 # ---- the model ----
 
 def run_frames(lab: Lab, images, states, task, seed, samples, steps, speed, steer, follow, tick=None) -> list[dict]:
     """The model on every frame. `states` (N, 2) from an episode, or None: then `speed` is fixed and the
-    wheels start at `steer` and, with `follow`, take the steering the model played on the frame before."""
-    results = []
+    wheels start at `steer` and, with `follow`, take the steering the model played on the frame before.
+    `task` is one sentence for every frame, or a list with each frame's."""
+    results, n = [], lab.played                    # the chunk steps the car plays before the next chunk
     for i, image in enumerate(images):
+        told = task[i] if isinstance(task, (list, tuple)) else task
         if states is not None:
             speed_i, steer_i = (float(v) for v in states[i])
         else:
             speed_i = speed
             steer_i = (float(np.clip(results[-1]["played"][0], -1, 1)) if follow and results else steer)
-        seen, _, _, elapsed = lab.run(image, speed_i, steer_i, task, seed, samples, steps, False)
+        seen, _, _, elapsed = lab.run(image, speed_i, steer_i, told, seed, samples, steps, False)
         chunks = seen["chunks"]
         mass = seen["layer_mass"].mean(0)
         results.append({
             "chunks": chunks, "layer_mass": seen["layer_mass"],
-            "speed": speed_i, "steer": steer_i,
-            "played": chunks[:, :STEPS_PLAYED].mean(axis=(0, 1)),              # (steer, throttle) the car plays
+            "speed": speed_i, "steer": steer_i, "task": told, "steps": n, "played_s": n * lab.dt,
+            "played": chunks[:, :n].mean(axis=(0, 1)),                         # (steer, throttle) the car plays
             "first": chunks[:, 0].mean(0),
-            "spread": float(chunks[:, :STEPS_PLAYED, 0].mean(1).std()),
+            "spread": float(chunks[:, :n, 0].mean(1).std()),
             "image_share": float(mass[0] / mass.sum()),
             "ms": 1000 * elapsed,
         })
@@ -137,7 +146,8 @@ def timeline(width, times, results, plans, now) -> np.ndarray:
     canvas = np.full((TIMELINE_H, width, 3), DARK, np.uint8)
     begin, end = float(times[0]), max(float(times[-1]), float(times[0]) + 1e-3)
     played = np.array([r["played"] for r in results])
-    teacher = None if plans is None else plans[:, :STEPS_PLAYED].mean(1)
+    n = results[0]["steps"]
+    teacher = None if plans is None else plans[:, :n].mean(1)
     for k, (name, top) in enumerate((("steering (+ left)", 12), ("throttle", 108))):
         plot = Plot(canvas, 40, top, width - 60, 76, begin, end)
         text(canvas, name, 46, top + 14, GREY, 0.4)
@@ -146,7 +156,7 @@ def timeline(width, times, results, plans, now) -> np.ndarray:
         plot.line(times, played[:, k], ORANGE, 2)
         x = plot.x(now)
         cv2.line(canvas, (x, top), (x, top + 76), WHITE, 1)
-    legend = "model: the first 0.4 s of each chunk (what the car plays)" + ("   teacher (cyan)" if teacher is not None else "")
+    legend = f"model: the first {results[0]['played_s']:.1f} s of each chunk (what the car plays)" + ("   teacher (cyan)" if teacher is not None else "")
     text(canvas, f"{legend}   {begin:.1f} .. {end:.1f} s", 40, TIMELINE_H - 6, GREY, 0.38)
     return canvas
 
@@ -172,7 +182,8 @@ def frame_view(lab: Lab, image, t, result, plan, strip, stats, source) -> np.nda
         lines.append("normalised: " + ", ".join(f"{name} {v:+.1f} sd" for name, v in zip(("speed", "wheels"), z))
                      + ("  OUTSIDE TRAINING" if max(map(abs, z)) > 3 else ""))
     if plan is not None:
-        lines.append(f"teacher steering {plan[:STEPS_PLAYED, 0].mean():+.2f}  throttle {plan[:STEPS_PLAYED, 1].mean():+.2f}")
+        n = result["steps"]
+        lines.append(f"teacher steering {plan[:n, 0].mean():+.2f}  throttle {plan[:n, 1].mean():+.2f}")
     lines.append(f"{result['ms']:.0f} ms for this frame")
     for k, line in enumerate(lines):
         text(canvas, line, x, y + 20 * k, WHITE if k == 0 else GREY, 0.42)
@@ -201,12 +212,12 @@ def write_csv(path: Path, times, results, plans) -> None:
     with open(path, "w", newline="") as f:
         out = csv.writer(f)
         out.writerow(["t", "speed", "wheels", "steer_played", "throttle_played", "steer_first", "throttle_first",
-                      "steer_spread", "teacher_steer", "teacher_throttle", "image_attention", "ms"])
+                      "steer_spread", "teacher_steer", "teacher_throttle", "image_attention", "ms", "task"])
         for i, (t, r) in enumerate(zip(times, results)):
-            teacher = ["", ""] if plans is None else [f"{v:.4f}" for v in plans[i, :STEPS_PLAYED].mean(0)]
+            teacher = ["", ""] if plans is None else [f"{v:.4f}" for v in plans[i, :r["steps"]].mean(0)]
             out.writerow([f"{t:.3f}", f"{r['speed']:.3f}", f"{r['steer']:.4f}", f"{r['played'][0]:.4f}",
                           f"{r['played'][1]:.4f}", f"{r['first'][0]:.4f}", f"{r['first'][1]:.4f}",
-                          f"{r['spread']:.4f}", *teacher, f"{r['image_share']:.3f}", f"{r['ms']:.0f}"])
+                          f"{r['spread']:.4f}", *teacher, f"{r['image_share']:.3f}", f"{r['ms']:.0f}", r["task"]])
 
 
 def report(times, results, plans, source, follow) -> str:
@@ -221,7 +232,7 @@ def report(times, results, plans, source, follow) -> str:
              f"**Change of steering between frames** (weaving): mean |Δ| **{np.abs(np.diff(steer)).mean():.3f}**"
              if len(steer) > 1 else ""]
     if plans is not None:
-        teacher = plans[:, :STEPS_PLAYED].mean(1)
+        teacher = plans[:, :results[0]["steps"]].mean(1)
         error = np.abs(steer - teacher[:, 0])
         corr = np.corrcoef(steer, teacher[:, 0])[0, 1] if len(steer) > 2 else float("nan")
         lines.append(f"**Against the teacher**: steering error mean {error.mean():.3f}, worst {error.max():.3f} "
@@ -264,13 +275,16 @@ def video_tab(lab: Lab, names: list[str], default_episode: str | None, out_dir: 
         if source == "episode":
             if episode is None:
                 raise gr.Error("pick an episode")
-            images, times, states, plans = read_episode(lab.project.episodes / episode, rate, start, seconds)
+            images, times, states, plans, tasks = read_episode(lab.project.episodes / episode, rate, start, seconds,
+                                                               default_task(lab))
+            task = task.strip() or tasks                  # empty: each frame's own sentence
             name = episode
         else:
             if not upload:
                 raise gr.Error("upload or record a video first")
             images, times = read_video(Path(upload), rate, start, seconds)
             states, plans, name = None, None, Path(upload).stem
+            task = task.strip() or default_task(lab)
         progress(0, desc=f"the model on {len(images)} frames")
         results = run_frames(lab, images, states, task, seed, samples, steps, speed, steer, follow,
                              tick=lambda i, n: progress(i / n * 0.9, desc=f"the model: frame {i} of {n}"))
@@ -299,7 +313,7 @@ def video_tab(lab: Lab, names: list[str], default_episode: str | None, out_dir: 
                 rate = gr.Slider(1, 10, value=5, step=1, label="model runs per second of video")
                 start = gr.Number(0, label="start at (s)")
                 seconds = gr.Slider(1, 60, value=30, step=1, label="seconds")
-            task = gr.Textbox("drive along the track", label="task sentence")
+            task = gr.Textbox("", label="task sentence (empty: each frame's own, or the project's for a video)")
             with gr.Row():
                 seed = gr.Number(0, precision=0, label="noise seed (the same for every frame)")
                 samples = gr.Slider(1, 8, value=2, step=1, label="samples")
@@ -331,7 +345,8 @@ def main() -> int:
     parser.add_argument("--rate", type=float, default=5.0, help="model runs per second of video")
     parser.add_argument("--start", type=float, default=0.0, help="seconds into the video")
     parser.add_argument("--seconds", type=float, default=30.0, help="how much of it")
-    parser.add_argument("--task", default="drive along the track")
+    parser.add_argument("--task", help="one sentence for every frame (default: an episode's own sentences; for "
+                                       "a video the project's)")
     parser.add_argument("--samples", type=int, default=2, help="starting noises per frame")
     parser.add_argument("--steps", type=int, default=0, help="denoising steps (default: the checkpoint's)")
     parser.add_argument("--seed", type=int, default=0)
@@ -345,7 +360,8 @@ def main() -> int:
     lab = Lab(args.project, args.checkpoint)
     print(f"loaded {args.checkpoint} in {time.perf_counter() - started:.1f} s")
     if args.episode:
-        images, times, states, plans = read_episode(lab.project.episodes / args.episode, args.rate, args.start, args.seconds)
+        images, times, states, plans, tasks = read_episode(lab.project.episodes / args.episode, args.rate,
+                                                           args.start, args.seconds, default_task(lab))
         name = args.episode
     else:
         images, times = read_video(args.video, args.rate, args.start, args.seconds)
@@ -357,7 +373,8 @@ def main() -> int:
         print(f"\r  {i}/{n}", end="" if i < n else "\n", flush=True)
 
     print(f"the model on {len(images)} frames of {name}")
-    results = run_frames(lab, images, states, args.task, args.seed, args.samples, steps, args.speed, args.steer,
+    told = args.task or (tasks if args.episode else default_task(lab))
+    results = run_frames(lab, images, states, told, args.seed, args.samples, steps, args.speed, args.steer,
                          not args.no_follow, tick)
     print("drawing")
     render(lab, images, times, results, plans, name, out, args.rate, tick)

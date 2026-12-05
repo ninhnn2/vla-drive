@@ -148,21 +148,22 @@ def same_picture(a: np.ndarray | None, b: np.ndarray | None) -> bool:
             and changed_pixels(a, b) < 0.01 * a.shape[0] * a.shape[1])
 
 
-def hide_band(image: np.ndarray, band, side, fill: str = "mean colour") -> np.ndarray:
+def hide_band(image: np.ndarray, band, side, grid: int, fill: str = "mean colour") -> np.ndarray:
     """Fill every token cell inside a band of camera rows: with its own mean colour (as see_vla's occlusion),
-    grey or black."""
+    grey or black. `side` and `grid` are the model's: the image it gets and its tokens per side
+    (`Seer.side`, `Seer.grid`); a cell the band only partly covers is left as it is."""
     if band is None:
         return image
     top, bottom = (v * image.shape[0] / CAMERA_H for v in band)
     out = image.copy()
-    for _, _, y0, y1, x0, x1 in cells(*image.shape[:2], side, 8):
+    for _, _, y0, y1, x0, x1 in cells(*image.shape[:2], side, grid):
         if y0 >= top - 1 and y1 <= bottom + 1:
             out[y0:y1, x0:x1] = {"mean colour": image[y0:y1, x0:x1].reshape(-1, 3).mean(0),
                                  "grey": 128, "black": 0}[fill]
     return out
 
 
-def prepare(image, fit, mirror, brightness, hide, fill, side) -> tuple[np.ndarray, int]:
+def prepare(image, fit, mirror, brightness, hide, fill, side, grid) -> tuple[np.ndarray, int]:
     """The image the model gets after the edits under "Change the input", and how many pixels the hiding changed."""
     if fit and image.shape[:2] != (CAMERA_H, CAMERA_W):
         image = cv2.resize(image, (CAMERA_W, CAMERA_H), interpolation=cv2.INTER_AREA)
@@ -171,7 +172,7 @@ def prepare(image, fit, mirror, brightness, hide, fill, side) -> tuple[np.ndarra
     if brightness != 1.0:
         image = np.clip(image.astype(np.float32) * brightness, 0, 255).astype(np.uint8)
     image = np.ascontiguousarray(image)
-    hidden = hide_band(image, BANDS[hide], side, fill)
+    hidden = hide_band(image, BANDS[hide], side, grid, fill)
     return hidden, int((hidden != image).any(axis=2).sum())
 
 
@@ -334,7 +335,7 @@ def answer(lab: Lab, value, loaded, speed, steer, task, seed, samples, steps, fi
         plan = None if plan is None else plan * np.array([-1.0, 1.0])
     if brightness != 1.0:
         edits.append(f"brightness x{brightness:.2f}")
-    image, hidden = prepare(image, fit, mirror, brightness, hide, fill, lab.seer.side)
+    image, hidden = prepare(image, fit, mirror, brightness, hide, fill, lab.seer.side, lab.seer.grid)
     if BANDS[hide] is not None:
         edits.append(f"{hide} filled with {fill}: {hidden} pixels changed"
                      + (" (it is uniform here: try grey)" if hidden == 0 else ""))
@@ -423,7 +424,8 @@ def build(lab: Lab):
                     numbers = gr.Markdown()
                     chunk = gr.Image(label="the chunk, and where the attention goes", type="numpy", format="png")
             with gr.Row():
-                model_input = gr.Image(label="model input: 512x512, 8x8 image tokens", type="numpy", format="png")
+                model_input = gr.Image(label=f"model input: {lab.seer.side[0]}x{lab.seer.side[1]}, "
+                                             f"{lab.seer.grid}x{lab.seer.grid} image tokens", type="numpy", format="png")
                 attention = gr.Image(label="attention on each image token (%)", type="numpy", format="png")
                 occluded = gr.Image(label="occlusion -> steering (red: more left, blue: more right)", type="numpy",
                                     format="png")

@@ -369,6 +369,10 @@ hide part of the image; the speed goes to 12 m/s. A model trained on the speed a
 only the speed, and the wheels then only start the drawn paths. On held-out
 carla3-town01-036 frame 351, at a T-junction where the route goes left, DAgger2 told "turn
 left" plays +0.17 over its first five steps (the teacher +0.13), told "turn right" -0.22.
+`./vla.sh tools/see_vla.py --project runs/carla --checkpoint smolvla-carla-v3-dagger2 --episode
+carla3-town01-036 --frames 351` draws where it looks there: attention and occlusion
+([docs/study/17-debugging-the-model.md](study/17-debugging-the-model.md)). It gives each frame
+the sentence it was recorded with (`--task` swaps it for all) and, from v2 on, the speed alone.
 
 **In CARLA**, closed loop, on routes it has never seen (`--seed 100`; collect used 0-2):
 

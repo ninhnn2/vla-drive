@@ -30,6 +30,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 FRAMES = 12
 TASK = "drive along the track"
+CARLA_TOLD = ["follow the lane"] * 6 + ["turn left at the next intersection"] * (FRAMES - 6)
 
 
 def tiny_checkpoint(directory: Path, state_width: int = 2) -> None:
@@ -113,6 +114,30 @@ class TinyVlaTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    @classmethod
+    def carla(cls):
+        """A CARLA project with a speed-only model (`export --state speed_mps`) and a DAgger episode whose
+        sentence turns to "turn left" at frame 6, and the app's Lab on it: built once, for the tests that need it."""
+        if getattr(cls, "_carla", None) is None:
+            from drive.carla.camera import CarlaCameraParams
+            from drive.carla.model import CarModel
+            from tools.vla_app import Lab
+            project = cls.project / "carla"
+            checkpoint = project / "vla" / "tiny1" / "checkpoints" / "last" / "pretrained_model"
+            checkpoint.mkdir(parents=True)
+            tiny_checkpoint(checkpoint, state_width=1)
+            episode = project / "episodes" / "dagger1-town01-000"
+            tiny_episode(episode)
+            data = dict(np.load(episode / "episode.npz"))
+            np.savez(episode / "episode.npz", **data, tasks=np.array(CARLA_TOLD), lateral_m=np.full(FRAMES, 0.8),
+                     teacher_driving=(np.arange(FRAMES) >= 8).astype(np.float32))
+            (episode / "meta.json").write_text(json.dumps({
+                "task": "follow the lane", "tasks": sorted(set(CARLA_TOLD)),
+                "carla": {"camera": CarlaCameraParams().to_json(),
+                          "vehicle": CarModel.load("vehicle.tesla.model3").to_json()}}))
+            cls._carla = project, Lab(project, "tiny1")
+        return cls._carla
+
     def frame(self, index: int = 5):
         data = np.load(self.project / "episodes" / "tiny-000" / "episode.npz")
         return data["images"][index], data["states"][index]
@@ -136,10 +161,13 @@ class TinyVlaTests(unittest.TestCase):
         self.assertEqual(seen["input"].shape, (256, 256, 3))
         self.assertEqual(seen["input"][:64].max(), 0)              # a 4:3 camera is padded at the top
         self.assertGreater(seen["input"][64:].max(), 0)
-        self.assertEqual(seen["grid"], 4)                          # found from the prefix, not assumed
+        self.assertEqual(seen["grid"], 4)                          # found from the prefix ...
+        self.assertEqual(self.seer.grid, 4)                        # ... and from the vision encoder: 256 / 16 / 4
         self.assertEqual(seen["layer_maps"].shape, (2, 4, 4))      # 2 layers, 4 x 4 image tokens
         np.testing.assert_allclose(seen["layer_mass"].sum(1), 1.0, atol=1e-3)
-        self.assertEqual(seen["layer_mass"][1, 3], 0.0)            # layer 1 is cross-attention: no chunk keys
+        self.assertEqual((seen["layer_ids"], seen["layer_kinds"]), ([0, 1], ["self", "cross"]))
+        self.assertEqual(seen["layer_mass"][1, 3], 0.0)            # cross-attention has no chunk keys
+        self.assertGreater(seen["layer_mass"][0, 3], 0.0)          # self-attention has
 
     def test_see_vla_writes_its_panels_and_summary(self):
         out = self.project / "see"
@@ -190,23 +218,8 @@ class TinyVlaTests(unittest.TestCase):
         self.assertIsNotNone(build(lab))                           # the page is built; it is not served
 
     def test_the_app_debugs_a_carla_episode_with_a_speed_only_model(self):
-        from drive.carla.camera import CarlaCameraParams
-        from drive.carla.model import CarModel
-        from tools.vla_app import Lab, answer, load_frame
-        project = self.project / "carla"
-        checkpoint = project / "vla" / "tiny1" / "checkpoints" / "last" / "pretrained_model"
-        checkpoint.mkdir(parents=True)
-        tiny_checkpoint(checkpoint, state_width=1)
-        episode = project / "episodes" / "dagger1-town01-000"
-        tiny_episode(episode)
-        told = ["follow the lane"] * 6 + ["turn left at the next intersection"] * (FRAMES - 6)
-        data = dict(np.load(episode / "episode.npz"))
-        np.savez(episode / "episode.npz", **data, tasks=np.array(told), lateral_m=np.full(FRAMES, 0.8),
-                 teacher_driving=(np.arange(FRAMES) >= 8).astype(np.float32))
-        (episode / "meta.json").write_text(json.dumps({
-            "task": "follow the lane", "tasks": sorted(set(told)),
-            "carla": {"camera": CarlaCameraParams().to_json(), "vehicle": CarModel.load("vehicle.tesla.model3").to_json()}}))
-        lab = Lab(project, "tiny1")
+        from tools.vla_app import answer, load_frame
+        project, lab = self.carla()
         self.assertEqual((lab.carla, lab.width, lab.played), (True, 1, 5))
         from tools.vla_app import ROAD
         self.assertEqual(ROAD[lab.carla], "#999493")                            # the brush paints CARLA's road
@@ -225,6 +238,33 @@ class TinyVlaTests(unittest.TestCase):
             return
         from tools.vla_app import build
         self.assertIsNotNone(build(lab))
+
+    def test_see_vla_gives_a_speed_only_model_the_speed_and_each_frame_its_sentence(self):
+        project, lab = self.carla()
+        data = np.load(project / "episodes" / "dagger1-town01-000" / "episode.npz")
+        noise = lab.seer.noise(self.rng, 1)
+        held = [lab.seer.look(data["images"][9], np.array([1.3, steer], np.float32), CARLA_TOLD[9], noise)["chunks"]
+                for steer in (-0.4, 0.4)]
+        np.testing.assert_allclose(held[0], held[1], atol=1e-6)    # the wheels are not an input of this model
+        out = self.project / "see-carla"
+        run_tool("tools/see_vla.py", "--project", project, "--checkpoint", "tiny1", "--episode", "dagger1-town01-000",
+                 "--frames", "2,9", "--noises", "1", "--steps", "2", "--out", out)
+        for frame, sentence in ((2, CARLA_TOLD[2]), (9, CARLA_TOLD[9])):
+            numbers = json.loads((out / f"dagger1-town01-000-{frame:03d}.json").read_text())
+            self.assertEqual(numbers["task"], sentence)            # the frame's own, not "drive along the track"
+            self.assertEqual(len(numbers["state_given"]), 1)       # the speed alone
+
+    def test_vla_video_plays_the_steps_the_car_plays_and_each_frames_sentence(self):
+        import csv
+        project, _ = self.carla()
+        out = self.project / "video" / "dagger1.mp4"
+        run_tool("tools/vla_video.py", "--project", project, "--checkpoint", "tiny1", "--episode",
+                 "dagger1-town01-000", "--rate", "10", "--seconds", "1.1", "--samples", "1", "--steps", "2",
+                 "--out", out)
+        self.assertTrue(out.is_file())
+        with open(out.with_suffix(".csv")) as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([row["task"] for row in rows], CARLA_TOLD)
 
     def test_a_checkpoint_from_a_newer_lerobot_still_loads(self):
         from drive.policy.lerobot_backend import load_config

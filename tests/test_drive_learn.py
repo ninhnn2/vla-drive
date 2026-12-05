@@ -15,7 +15,7 @@ from drive.learn import export
 from drive.learn.browse import browse, plan_path
 from drive.learn.collect import collect
 from drive.learn.evaluate import report_name
-from drive.learn.label import PLAN_DT_S, PLAN_STEPS, label, plans_from_actions, read_labels
+from drive.learn.label import PLAN_DT_S, PLAN_STEPS, frame_tasks, label, plans_from_actions, read_labels
 from drive.learn.project import Project
 from drive.learn.status import next_step, summary
 from drive.learn.validate import validate
@@ -176,6 +176,17 @@ def manual_drive(directory: Path, seconds=4.0, hz=10.0, steer=0.3) -> Path:
 
 
 class LabelTests(unittest.TestCase):
+    def test_each_frame_has_the_sentence_the_driver_was_told(self):
+        with tempfile.TemporaryDirectory() as d:
+            episode = Path(d)
+            np.savez(episode / "episode.npz", t=np.arange(3) / 10)
+            self.assertEqual(frame_tasks(episode, "drive along the track"), ["drive along the track"] * 3)
+            (episode / "meta.json").write_text(json.dumps({"task": "follow the lane"}))
+            self.assertEqual(frame_tasks(episode, "drive along the track"), ["follow the lane"] * 3)
+            told = ["follow the lane", "turn left at the next intersection", "turn left at the next intersection"]
+            np.savez(episode / "episode.npz", t=np.arange(3) / 10, tasks=np.array(told))    # CARLA records them
+            self.assertEqual(frame_tasks(episode, "drive along the track"), told)
+
     def test_a_plan_is_the_actions_that_followed(self):
         t = np.arange(40) / 10
         actions = np.stack([t / 10, np.full(40, 0.5)], axis=1)
@@ -387,6 +398,29 @@ class VlaDeviceTests(unittest.TestCase):
         self.assertEqual(unknown_config_fields(raw, Config), ["pretrained_revision", "z_new"])
         self.assertEqual(unknown_config_fields({"type": "smolvla", "chunk_size": 8}, Config), [])
 
+    def test_the_action_rate_is_read_from_the_dataset_or_said_to_be_a_guess(self):
+        from unittest import mock
+        from drive.policy.lerobot_backend import chunk_dt_s
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {}) as environ:
+            environ.pop("VLA_FPS", None)
+            checkpoint, dataset = Path(d) / "pretrained_model", Path(d) / "lerobot"
+            checkpoint.mkdir()
+            (dataset / "meta").mkdir(parents=True)
+            (dataset / "meta" / "info.json").write_text(json.dumps({"fps": 20}))
+            (checkpoint / "train_config.json").write_text(json.dumps({"dataset": {"root": str(dataset)}}))
+            said = []
+            self.assertAlmostEqual(chunk_dt_s(checkpoint, log=said.append), 0.05)
+            self.assertEqual(said, [])
+            # trained on Colab: the dataset it names is not here
+            (checkpoint / "train_config.json").write_text(json.dumps({"dataset": {"root": "/content/lerobot-train"}}))
+            self.assertAlmostEqual(chunk_dt_s(checkpoint, log=said.append), 0.1)
+            self.assertEqual(len(said), 1)
+            self.assertIn("/content/lerobot-train", said[0])
+            self.assertIn("VLA_FPS", said[0])
+            environ["VLA_FPS"] = "20"
+            self.assertAlmostEqual(chunk_dt_s(checkpoint, log=said.append), 0.05)
+            self.assertEqual(len(said), 1)
+
 
 class ExportTests(unittest.TestCase):
     """Episodes as a LeRobotDataset. The per-frame mapping needs only numpy; writing needs lerobot."""
@@ -546,21 +580,32 @@ class VlaAppTests(unittest.TestCase):
 
     def test_hiding_fills_exactly_the_band_and_reports_it(self):
         from tools.vla_app import prepare
-        out, changed = prepare(self.image, True, False, 1.0, "the near road (rows 160-240)", "grey", (512, 512))
+        out, changed = prepare(self.image, True, False, 1.0, "the near road (rows 160-240)", "grey", (512, 512), 8)
         self.assertTrue((out[160:] == 128).all())
         self.assertTrue((out[:160] == self.image[:160]).all())
         self.assertEqual(changed, 80 * 320)
-        out, changed = prepare(self.image, True, False, 1.0, "the sky (rows 0-80)", "mean colour", (512, 512))
+        out, changed = prepare(self.image, True, False, 1.0, "the sky (rows 0-80)", "mean colour", (512, 512), 8)
         self.assertEqual(changed, 0)                            # uniform cells do not change under their mean
+
+    def test_hiding_follows_the_models_token_grid(self):
+        from tools.vla_app import prepare
+        # 4 x 4 tokens of a 256 x 256 input: a cell is 80 camera rows, so the 40-row horizon band holds none
+        out, changed = prepare(self.image, True, False, 1.0, "the near road (rows 160-240)", "grey", (256, 256), 4)
+        self.assertEqual(changed, 80 * 320)
+        self.assertTrue((out[160:] == 128).all())
+        self.assertEqual(prepare(self.image, True, False, 1.0, "the horizon band (rows 80-120)", "grey",
+                                 (256, 256), 4)[1], 0)
+        self.assertEqual(prepare(self.image, True, False, 1.0, "the horizon band (rows 80-120)", "grey",
+                                 (512, 512), 8)[1], 40 * 320)
 
     def test_mirror_brightness_and_fit(self):
         from tools.vla_app import prepare
-        out, _ = prepare(self.image, True, True, 0.5, "nothing", "grey", (512, 512))
+        out, _ = prepare(self.image, True, True, 0.5, "nothing", "grey", (512, 512), 8)
         self.assertEqual(tuple(out[0, 0]), (0, 0, 0))           # the red half moved right and was halved
         self.assertEqual(tuple(out[0, -1]), (100, 15, 15))
         big = np.zeros((600, 800, 3), np.uint8)
-        self.assertEqual(prepare(big, True, False, 1.0, "nothing", "grey", (512, 512))[0].shape, (240, 320, 3))
-        self.assertEqual(prepare(big, False, False, 1.0, "nothing", "grey", (512, 512))[0].shape, (600, 800, 3))
+        self.assertEqual(prepare(big, True, False, 1.0, "nothing", "grey", (512, 512), 8)[0].shape, (240, 320, 3))
+        self.assertEqual(prepare(big, False, False, 1.0, "nothing", "grey", (512, 512), 8)[0].shape, (600, 800, 3))
 
     def test_a_painted_picture_is_told_apart_from_browser_rounding(self):
         from tools.vla_app import changed_pixels, same_picture
