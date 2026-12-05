@@ -391,6 +391,24 @@ class VlaDeviceTests(unittest.TestCase):
 class ExportTests(unittest.TestCase):
     """Episodes as a LeRobotDataset. The per-frame mapping needs only numpy; writing needs lerobot."""
 
+    def test_the_video_decoder_is_one_that_works_here(self):
+        import sys
+        import types
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {"torchcodec": None, "torchcodec.decoders": None}):
+            self.assertEqual(export.video_backend(), "pyav")                  # torchcodec not installed
+        broken = types.ModuleType("torchcodec.decoders")
+
+        def no_ffmpeg(name):
+            raise RuntimeError("Could not load libtorchcodec")
+        broken.__getattr__ = no_ffmpeg                                        # installed, but no FFmpeg to load
+        with mock.patch.dict(sys.modules, {"torchcodec": types.ModuleType("torchcodec"), "torchcodec.decoders": broken}):
+            self.assertEqual(export.video_backend(), "pyav")
+        working = types.ModuleType("torchcodec.decoders")
+        working.VideoDecoder = object
+        with mock.patch.dict(sys.modules, {"torchcodec": types.ModuleType("torchcodec"), "torchcodec.decoders": working}):
+            self.assertEqual(export.video_backend(), "torchcodec")
+
     def test_frames_carry_the_teachers_intended_action_not_the_disturbed_one(self):
         with tempfile.TemporaryDirectory() as d:
             episode = small_dataset(Path(d), episodes=1, duration_s=2.0) / "sim-000"
@@ -473,7 +491,9 @@ class ExportTests(unittest.TestCase):
             done = export.export(data, Path(d) / "lerobot", match="sim-*", log=quiet)
             self.assertEqual((done["episodes"], done["frames"], done["fps"]), (2, 20, 10))
             from lerobot.datasets.lerobot_dataset import LeRobotDataset
-            dataset = LeRobotDataset("local/test", root=Path(d) / "lerobot")
+            # torchcodec reads only with FFmpeg installed (the CI runners have none); pyav brings its own
+            self.assertEqual(done["video_backend"], export.video_backend())
+            dataset = LeRobotDataset("local/test", root=Path(d) / "lerobot", video_backend=export.video_backend())
             self.assertEqual((len(dataset), dataset.meta.total_episodes), (20, 2))
             plans = read_labels(data / "sim-001")["plans"]
             np.testing.assert_allclose(dataset[13]["action"].numpy(), plans[3, 0], atol=1e-6)
