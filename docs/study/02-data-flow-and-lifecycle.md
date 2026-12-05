@@ -22,7 +22,7 @@ contract between a policy and the control loop.
 
 ## One control tick
 
-The whole of [`DriveLoop.step`](../../drive/loop.py#L32), annotated:
+The whole of [`DriveLoop.step`](../../drive/loop.py#L34), annotated:
 
 ```python
 def step(self) -> Tick:
@@ -118,7 +118,7 @@ be replaced), then drops back. In general it sweeps $[L, 2L)$.
     time the frame spent in transit and waiting therefore counts as latency, which is
     correct: the car moved during it.
 - **Chunk timestamp** `chunk.t_obs`: copied from `obs.t` by every policy (for example
-  [`CnnPolicy.infer`](../../drive/policy/cnn.py#L26)).
+  [`CnnPolicy.infer`](../../drive/policy/cnn.py#L27)).
 - **Action timestamp**: implicit, $t_{\text{obs}} + i \cdot dt$.
 - **Now**: `platform.t` at the top of the tick.
 
@@ -195,12 +195,12 @@ the worker is still reading intact.
 
 ## Stale action handling, in three layers
 
-1. **Skip** ([`ChunkExecutor.update`](../../drive/control/executor.py#L28)): with
+1. **Skip** ([`ChunkExecutor.update`](../../drive/control/executor.py#L31)): with
    latency compensation the chunk's origin is `t_obs`, so actions meant for the time
    spent computing are never played.
 2. **Run out** ([`ActionChunk.sample`](../../drive/types.py#L58)): past the last
    action, `sample` returns `None`, and so does `executor.action`.
-3. **Refuse** ([`SafetySupervisor.filter`](../../drive/safety.py#L38)): `None`, or a
+3. **Refuse** ([`SafetySupervisor.filter`](../../drive/safety.py#L33)): `None`, or a
    plan older than `max_plan_age_s` (0.6 s), is answered with a full brake and the
    reason `stale`.
 

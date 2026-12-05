@@ -610,7 +610,7 @@ that part are the supervisor at work.
 ### Analyse the log
 
 `--log` writes one row per 20 ms tick
-([`ActionLog`](../../drive/recorder.py#L62)): `t, new_chunk, chunk_t_obs,
+([`ActionLog`](../../drive/recorder.py#L89)): `t, new_chunk, chunk_t_obs,
 plan_age_ms, cmd_steer, cmd_throttle, steer, throttle, overrides, speed_mps,
 wheel_steer, lateral_m`.
 
@@ -662,7 +662,7 @@ Change one component, keep the rest, and see whether the symptom moves with it:
 Add a configuration to `.vscode/launch.json` that uses the LeRobot environment's
 Python (`.venv-vla`, or your `VLA_VENV`), then set breakpoints in
 [`LeRobotBackend.infer`](../../drive/policy/lerobot_backend.py),
-[`ChunkExecutor.action`](../../drive/control/executor.py#L34) or
+[`ChunkExecutor.action`](../../drive/control/executor.py#L40) or
 [`SafetySupervisor.filter`](../../drive/safety.py#L33), or in LeRobot's
 `modeling_smolvla.py` (`embed_prefix`, `sample_actions`):
 

@@ -30,7 +30,7 @@ twice the latency. [Ch. 5](05-action-chunking-and-latency.md)
 [`ActionChunk.horizon_s`](../../drive/types.py#L55)
 
 **Control loop** · The code that runs at a fixed rate (50 Hz here) and sends a command
-to the motors each time. [`DriveLoop.step`](../../drive/loop.py#L32) · [Ch. 2](02-data-flow-and-lifecycle.md)
+to the motors each time. [`DriveLoop.step`](../../drive/loop.py#L34) · [Ch. 2](02-data-flow-and-lifecycle.md)
 
 **Control tick** · One iteration of the control loop: 20 ms.
 
@@ -49,7 +49,7 @@ thread. [`drive/control/inference.py`](../../drive/control/inference.py) · [Ch.
 **Latency compensation** · Reading a chunk at `now - t_obs` rather than from its first
 action, so the actions meant for the time spent computing are skipped and every
 action is played when it was meant to be. It corrects timing, not the age of the
-information. [`ChunkExecutor.update`](../../drive/control/executor.py#L28) · [Ch. 5](05-action-chunking-and-latency.md)
+information. [`ChunkExecutor.update`](../../drive/control/executor.py#L31) · [Ch. 5](05-action-chunking-and-latency.md)
 
 **Observation** · What a policy sees at one instant: images, speed, steering position,
 a task sentence and a timestamp (and, in the simulator only, the pose).
@@ -64,7 +64,7 @@ apart. [`drive/learn/label.py`](../../drive/learn/label.py#L18) · [Ch. 9](09-da
 
 **Plan age** · `now - t_obs`: how old the information behind the action being played
 is. With the policy running back to back it sweeps $[L, 2L)$.
-[`ChunkExecutor.age_s`](../../drive/control/executor.py#L56) · [Ch. 5](05-action-chunking-and-latency.md)
+[`ChunkExecutor.age_s`](../../drive/control/executor.py#L68) · [Ch. 5](05-action-chunking-and-latency.md)
 
 **Platform** · What the control loop needs from a car: a clock, a state, `observe`,
 `range_m` and `apply`. Implemented by the simulator and by the ROS 2 adapter.
@@ -179,11 +179,11 @@ visits, add them to the data, retrain, repeat. Not implemented here.
 
 **DART** · Disturbances for Augmenting Robot Trajectories: inject noise into the
 expert's *executed* actions while recording, and keep the expert's *intended* actions
-as labels. What `collect` does. [`collect`](../../drive/learn/collect.py#L120) · [Ch. 8](08-imitation-learning.md)
+as labels. What `collect` does. [`collect`](../../drive/learn/collect.py#L156) · [Ch. 8](08-imitation-learning.md)
 
 **Data augmentation** · Transforming recorded samples to enlarge the dataset: here,
 mirroring (with the steering signs flipped) and brightness.
-[`augment`](../../drive/learn/train.py#L20)
+[`augment`](../../drive/learn/train.py#L22)
 
 **Distribution shift** · Any difference between the data a model was trained on and
 the data it meets in use.
@@ -198,7 +198,7 @@ recorded frames. `val_steer_error`. It does not predict driving ability.
 
 **Ornstein–Uhlenbeck process** · Random noise that is correlated in time and reverts
 to zero; used to disturb the steering smoothly.
-[`Disturbance`](../../drive/learn/collect.py#L31)
+[`Disturbance`](../../drive/learn/collect.py#L37)
 
 **Recovery behaviour** · What to do when off the intended path. Absent from
 demonstrations of perfect driving.

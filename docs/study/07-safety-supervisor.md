@@ -233,6 +233,6 @@ It is a **collision and sanity guard for a straight-ahead hazard**, not a safety
 
 ## Further reading
 
-- [`tests/test_drive.py`](../../tests/test_drive.py#L256), `SafetyTests`: the supervisor's specification, in 50 lines.
+- [`tests/test_drive.py`](../../tests/test_drive.py#L258), `SafetyTests`: the supervisor's specification, in 50 lines.
 - Åström and Murray, ch. 1, on why feedback and safety limits are layered.
 - ISO 26262 and ISO 21448 (SOTIF) for how safety is argued in production vehicles; far beyond this project's scope, and worth knowing they exist.

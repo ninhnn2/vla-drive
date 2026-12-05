@@ -379,7 +379,7 @@ and whether models trained just above it can drive.
 
 **Engineering use.** If the detector's threshold and the driving threshold disagree,
 the cheap check gives false comfort; then the threshold in
-[`validate`](../../drive/learn/validate.py#L62) should move.
+[`validate`](../../drive/learn/validate.py#L67) should move.
 
 ---
 

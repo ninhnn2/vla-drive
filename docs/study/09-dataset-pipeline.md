@@ -37,8 +37,8 @@ def add_parser(subparsers): ...        # its command-line arguments
 def run(project, args) -> int: ...     # do it; the return value is the exit code
 ```
 
-and an entry in [`STAGES`](../../drive/learn/__init__.py#L17). The CLI
-([`cli.main`](../../drive/cli.py#L148)) registers every stage's parser and dispatches
+and an entry in [`STAGES`](../../drive/learn/__init__.py#L19). The CLI
+([`cli.main`](../../drive/cli.py#L153)) registers every stage's parser and dispatches
 by name. Adding a stage is writing that module and listing it.
 
 ## The project directory
@@ -64,7 +64,7 @@ runs/drive/
 
 ## The episode format
 
-Written by [`Recorder.save`](../../drive/recorder.py#L46).
+Written by [`Recorder.save`](../../drive/recorder.py#L63).
 
 ### `episode.npz`
 
@@ -88,7 +88,7 @@ The arrays line up by index: `images[i]` and `states[i]` were seen at `t[i]`, an
 
 ### `labels.npz`
 
-Written by [`write_labels`](../../drive/learn/label.py#L38).
+Written by [`write_labels`](../../drive/learn/label.py#L39).
 
 | Array | Shape | dtype | Meaning |
 |---|---|---|---|
@@ -134,9 +134,9 @@ the applied steer (0.254) and the teacher's intended first action (0.511): that 
 disturbance of [chapter 8](08-imitation-learning.md), visible in a single frame.
 
 In code, use the helpers rather than opening files by hand:
-[`episodes(directory)`](../../drive/learn/label.py#L21) lists the episode directories,
-[`read_labels(episode)`](../../drive/learn/label.py#L43) returns a dict or `None`, and
-[`dataset.load(directory)`](../../drive/learn/dataset.py#L44) returns everything ready
+[`episodes(directory)`](../../drive/learn/label.py#L22) lists the episode directories,
+[`read_labels(episode)`](../../drive/learn/label.py#L44) returns a dict or `None`, and
+[`dataset.load(directory)`](../../drive/learn/dataset.py#L58) returns everything ready
 for training.
 
 An episode of 300 frames is about 3.4 MB compressed (69 MB raw: the images dominate).
@@ -150,7 +150,7 @@ An episode of 300 frames is about 3.4 MB compressed (69 MB raw: the images domin
 | **Purpose** | Record the pure-pursuit teacher driving with disturbed steering |
 | **Input** | none (the simulator) |
 | **Output** | `episodes/<name>-NNN/` with `episode.npz`, `meta.json` **and** `labels.npz` (source `teacher`) |
-| **Source** | [`collect`](../../drive/learn/collect.py#L120), [`Disturbance`](../../drive/learn/collect.py#L31), [`Recorder`](../../drive/recorder.py#L13) |
+| **Source** | [`collect`](../../drive/learn/collect.py#L156), [`Disturbance`](../../drive/learn/collect.py#L37), [`Recorder`](../../drive/recorder.py#L13) |
 | **CLI** | `./drive.sh collect [--project DIR] [--name sim] [--episodes 40] [--duration-s 30] [--tracks peanut] [--speeds 0.9,1.8] [--steer-noise 0.25] [--seed 0] [--show] [--video FILE] [--driver teacher\|cnn --checkpoint V [--beta 0]]` |
 
 Per episode: choose track and direction; place the car at a random point, off-centre
@@ -187,7 +187,7 @@ changes what is recorded (`CollectTests.test_watching_does_not_change_the_record
 | **Purpose** | Give a plan to episodes recorded without one (ROS 2, a person, `sim --record`) |
 | **Input** | `episode.npz` |
 | **Output** | `labels.npz`, source `actions` |
-| **Source** | [`plans_from_actions`](../../drive/learn/label.py#L26), [`label`](../../drive/learn/label.py#L52) |
+| **Source** | [`plans_from_actions`](../../drive/learn/label.py#L27), [`label`](../../drive/learn/label.py#L66) |
 | **CLI** | `./drive.sh label [--project DIR] [--relabel]` |
 
 With no teacher to ask, the plan for frame $i$ is **what was actually done next**:
@@ -211,7 +211,7 @@ By default only unlabelled episodes are touched; `--relabel` replaces existing l
 | **Purpose** | Decide whether the dataset is fit to train on, before spending time on it |
 | **Input** | all episodes |
 | **Output** | a printed report; exit code 0 if no failure, 1 otherwise |
-| **Source** | [`check_episode`](../../drive/learn/validate.py#L15), [`validate`](../../drive/learn/validate.py#L62) |
+| **Source** | [`check_episode`](../../drive/learn/validate.py#L16), [`validate`](../../drive/learn/validate.py#L67) |
 | **CLI** | `./drive.sh validate [--project DIR]` |
 
 **FAIL**: training on it would be wrong or impossible.
@@ -262,7 +262,7 @@ Read the steering split: left and right should be close. Here they are, because
 | **Purpose** | Let a person judge whether the labels make sense |
 | **Input** | episodes and labels |
 | **Output** | a window, or `--video FILE` |
-| **Source** | [`plan_path`](../../drive/learn/browse.py#L25), [`draw`](../../drive/learn/browse.py#L35), [`browse`](../../drive/learn/browse.py#L54) |
+| **Source** | [`plan_path`](../../drive/learn/browse.py#L29), [`draw`](../../drive/learn/browse.py#L57), [`browse`](../../drive/learn/browse.py#L85) |
 | **CLI** | `./drive.sh browse [--project DIR] [--match PATTERN] [--every N] [--video FILE]` |
 
 For each frame it rolls the labelled plan forward with the vehicle model
@@ -284,7 +284,7 @@ This is the stage that replaces annotation. Nobody draws labels; somebody must s
 | **Purpose** | Fit the network to the plans |
 | **Input** | all labelled, valid frames |
 | **Output** | `models/<version>.pt` and `models/<version>.json` |
-| **Source** | [`train`](../../drive/learn/train.py#L45); details in [chapter 10](10-model-training.md) |
+| **Source** | [`train`](../../drive/learn/train.py#L57); details in [chapter 10](10-model-training.md) |
 | **CLI** | `./drive.sh train VERSION [--project DIR] [--epochs 15] [--batch 128] [--lr 0.001] [--no-augmentation] [--device DEVICE] [--seed 0]` (`DEVICE` is `cuda`, `mps` or `cpu`) |
 
 | Message | Cause |
@@ -334,7 +334,7 @@ With no episodes it points at `collect`, or at `make ros-record` running beside
 | **Purpose** | Write the episodes as a LeRobotDataset, so LeRobot can fine-tune a VLA (SmolVLA) on them |
 | **Input** | labelled episodes |
 | **Output** | `<project>/lerobot/` (default): `meta/info.json`, `meta/stats.json`, Parquet tables, one AV1 video per camera |
-| **Source** | [`frames`](../../drive/learn/export.py#L53), [`export`](../../drive/learn/export.py#L75) |
+| **Source** | [`frames`](../../drive/learn/export.py#L84), [`export`](../../drive/learn/export.py#L128) |
 | **CLI** | `python -m drive export [--project DIR] [--out DIR] [--match PATTERN] [--action intended\|applied] [--repo-id local/vla-drive]` |
 | **Status** | **[TESTED]**: `ExportTests` (the per-frame mapping always; writing and reading back when LeRobot is installed) |
 
@@ -391,7 +391,7 @@ command is heard, samples at 10 Hz on the image's timestamp, and names the episo
 
 ## From episodes to arrays: `dataset.load`
 
-[`load`](../../drive/learn/dataset.py#L44) concatenates every valid frame of every
+[`load`](../../drive/learn/dataset.py#L58) concatenates every valid frame of every
 episode into a [`Dataset`](../../drive/learn/dataset.py#L21):
 
 | Field | Shape (12 000 frames) |

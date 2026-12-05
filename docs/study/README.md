@@ -50,7 +50,7 @@ it has not reached. So that the two are never confused, claims carry one of thes
 ## Conventions
 
 - **Source links** are relative to this directory, with a line anchor at the start of
-  the class or function: [`DriveLoop.step`](../../drive/loop.py#L32). Line numbers were
+  the class or function: [`DriveLoop.step`](../../drive/loop.py#L34). Line numbers were
   taken from the working tree on 2026-11-16 and will drift as the code changes; the
   class and function names are the stable reference.
 - **Numbers.** A figure marked *measured* was produced for this guide by running the

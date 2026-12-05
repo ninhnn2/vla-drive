@@ -480,7 +480,7 @@ off, start it, and record only the return. Why might this be worth more than lap
 
 **Objective.** Separate what exists from what is planned, and plan the next step.
 **Prerequisites.** [Chapters 13](13-vla-and-smolvla.md) and [14](14-jetson-deployment.md).
-**Files.** [`drive/policy/vla.py`](../../drive/policy/vla.py), [`tests/test_drive.py`](../../tests/test_drive.py#L367).
+**Files.** [`drive/policy/vla.py`](../../drive/policy/vla.py), [`tests/test_drive.py`](../../tests/test_drive.py#L369).
 
 A reading and design lab; no model is run.
 

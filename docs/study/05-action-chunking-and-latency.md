@@ -126,7 +126,7 @@ the new one is used alone (`test_fade_survives_an_exhausted_previous_chunk`).
 
 $$\text{age}(t) = t - t_{\text{obs}}$$
 
-([`ChunkExecutor.age_s`](../../drive/control/executor.py#L56); infinite when there is
+([`ChunkExecutor.age_s`](../../drive/control/executor.py#L68); infinite when there is
 no chunk.) With the policy running back to back, a chunk arrives $L$ after its
 observation and is replaced $L$ later:
 
@@ -165,7 +165,7 @@ Even a chunk that has not run out may be too old to trust. The supervisor brakes
 $$\text{command is None} \quad \text{or} \quad \text{age} > A_{\max} = 0.6\ \text{s}$$
 
 where $A_{\max}$ is `max_plan_age_s`
-([`SafetySupervisor.filter`](../../drive/safety.py#L38),
+([`SafetySupervisor.filter`](../../drive/safety.py#L33),
 [`SafetyLimits`](../../drive/config.py#L42)). Because age reaches $2L$:
 
 $$\boxed{\ A_{\max} > 2L\ }$$

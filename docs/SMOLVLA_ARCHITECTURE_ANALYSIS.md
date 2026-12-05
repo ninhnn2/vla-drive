@@ -87,8 +87,8 @@ Seven findings an engineer should know before changing anything (details in the 
 | VLM | `HuggingFaceTB/SmolVLM2-500M-Video-Instruct` (`vlm_model_name`) | **[config]** |
 | Fine-tuned checkpoint | `runs/drive/vla/smolvla-v1/checkpoints/last/pretrained_model/` (906 MB `model.safetensors`, 500 tensors) | **[run]** |
 | Training command | `lerobot-train --policy.path=lerobot/smolvla_base …` ([Lab 15, step 2](study/15-hands-on-labs.md#step-2-fine-tune-about-13-minutes)) | **[config]** `train_config.json` |
-| Inference in the stack | [`LeRobotBackend`](../drive/policy/lerobot_backend.py#L34) behind [`BackendPolicy`](../drive/policy/vla.py#L31) | **[code]** |
-| Dataset | `local/vla-drive`, LeRobotDataset v3 written by [`export`](../drive/learn/export.py#L75): 82 episodes, 24 876 frames, 10 fps | **[run]** |
+| Inference in the stack | [`LeRobotBackend`](../drive/policy/lerobot_backend.py#L111) behind [`BackendPolicy`](../drive/policy/vla.py#L31) | **[code]** |
+| Dataset | `local/vla-drive`, LeRobotDataset v3 written by [`export`](../drive/learn/export.py#L128): 82 episodes, 24 876 frames, 10 fps | **[run]** |
 
 ### 1.2 Architecture parameters of this checkpoint
 
@@ -185,7 +185,7 @@ a final LayerNorm (`TF:smolvlm/modeling_smolvlm.py:62`, `:308`) **[code]** **[ru
 | Step | Where | Tensor |
 |---|---|---|
 | frame from the simulator | [`World.image`](../drive/sim/world.py) | `uint8 [240, 320, 3]` RGB |
-| to float, CHW | [`LeRobotBackend.infer`](../drive/policy/lerobot_backend.py#L70) | `float32 [3, 240, 320]` in [0, 1] |
+| to float, CHW | [`LeRobotBackend.infer`](../drive/policy/lerobot_backend.py#L147) | `float32 [3, 240, 320]` in [0, 1] |
 | rename `front` → `camera1`, add batch | preprocessor steps 0–1 | `[1, 3, 240, 320]` |
 | normalisation | `VISUAL: IDENTITY` (the ImageNet statistics in the stats file are unused) | unchanged |
 | `resize_with_pad(512, 512, pad_value=0)` | `LR:…/modeling_smolvla.py:136`, called at `:432` | bilinear to 512 × 384, then 128 rows of 0 on **top** (padding goes left and top) |
@@ -651,15 +651,15 @@ deviations, which is why the throttle jumps to 0.88 there (§6.6).
 
 Output dimension 0 is **steer** (+1 full left), dimension 1 **throttle** (+1 full power,
 −1 full brake, no reverse), as [`drive/types.py`](../drive/types.py) defines them and
-[`export.features`](../drive/learn/export.py#L44) names them. The 30 padded dimensions are
+[`export.features`](../drive/learn/export.py#L74) names them. The 30 padded dimensions are
 dropped (`_get_action_chunk`, `:299`).
 
 ### 6.4 Expert actions or disturbed ones? **[run]**
 
-[`collect`](../drive/learn/collect.py#L120) drives with the teacher's steering plus an
-Ornstein–Uhlenbeck disturbance ([`Disturbance`](../drive/learn/collect.py#L31), strength
+[`collect`](../drive/learn/collect.py#L156) drives with the teacher's steering plus an
+Ornstein–Uhlenbeck disturbance ([`Disturbance`](../drive/learn/collect.py#L37), strength
 0.25, correlation 0.5 s) and records, per frame, the **applied** action and the teacher's
-clean 16-step plan. [`export`](../drive/learn/export.py#L68) writes `plans[i, 0]`, the
+clean 16-step plan. [`export`](../drive/learn/export.py#L103) writes `plans[i, 0]`, the
 teacher's **intended** first action, by default. Checked on the exported dataset: for
 `sim2-003` the `action` column equals the teacher's `plan[0]` exactly (max difference 0.0)
 and differs from the applied action by up to 1.0. So SmolVLA learns the **expert's actions
@@ -686,7 +686,7 @@ flowchart LR
   noise from its own generator on every call, clips the chunk to [−1, 1] and stamps it
   with the observation's time.
 - `chunk_dt_s` comes from the dataset's fps through `train_config.json`
-  ([`chunk_dt_s`](../drive/policy/lerobot_backend.py#L23)). That file names the training
+  ([`chunk_dt_s`](../drive/policy/lerobot_backend.py#L24)). That file names the training
   laptop's path, so on this machine it falls back to its default, 0.1 s, which happens to
   be right.
 - The project calls `predict_action_chunk` on every inference and **does not** use
@@ -929,8 +929,8 @@ torchcodec needs FFmpeg libraries this PC lacks).
 | `apply_rope` | `:39` | rotary embedding, base 10 000 |
 | `CosineDecayWithWarmupSchedulerConfig.build` | `LR:optim/schedulers.py:100` | the auto-scaled schedule |
 | `update_policy` | `LR:scripts/lerobot_train.py:71` | forward, backward, clip, step |
-| `export.frames` | [`drive/learn/export.py:53`](../drive/learn/export.py#L53) | which action becomes the label |
-| `LeRobotBackend.infer` | [`drive/policy/lerobot_backend.py:70`](../drive/policy/lerobot_backend.py#L70) | processors around the policy |
+| `export.frames` | [`drive/learn/export.py:84`](../drive/learn/export.py#L84) | which action becomes the label |
+| `LeRobotBackend.infer` | [`drive/policy/lerobot_backend.py:147`](../drive/policy/lerobot_backend.py#L147) | processors around the policy |
 | `BackendPolicy.infer` | [`drive/policy/vla.py:41`](../drive/policy/vla.py#L41) | state, noise, clipping |
-| `ChunkExecutor.action` | [`drive/control/executor.py:34`](../drive/control/executor.py#L34) | the action for now |
-| `DriveLoop.step` | [`drive/loop.py:32`](../drive/loop.py#L32) | one 50 Hz tick |
+| `ChunkExecutor.action` | [`drive/control/executor.py:40`](../drive/control/executor.py#L40) | the action for now |
+| `DriveLoop.step` | [`drive/loop.py:34`](../drive/loop.py#L34) | one 50 Hz tick |
